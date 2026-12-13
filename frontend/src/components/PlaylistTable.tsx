@@ -8,6 +8,7 @@ import {
   ExternalLink,
   FileDown,
   FileSpreadsheet,
+  Link2,
   Loader2,
   Trash2,
   Video,
@@ -43,6 +44,8 @@ export const PlaylistTable: React.FC<Props> = ({
   const [searchFilter, setSearchFilter] = useState("");
   const [editingWorkId, setEditingWorkId] = useState<string | null>(null);
   const [workDraft, setWorkDraft] = useState("");
+  const [editingRefId, setEditingRefId] = useState<string | null>(null);
+  const [refDraft, setRefDraft] = useState("");
   const [uploadingId, setUploadingId] = useState<string | null>(null);
 
   const filtered = useMemo(() => {
@@ -84,6 +87,17 @@ export const PlaylistTable: React.FC<Props> = ({
       await onRefresh();
     } catch (err: any) {
       onToast(err.message || "更新作品名失敗");
+    }
+  };
+
+  const saveRefUrl = async (item: PlaylistItem) => {
+    try {
+      await updatePlaylistItem(roomCode, item.id, { youtube_url: refDraft });
+      setEditingRefId(null);
+      await onRefresh();
+      onToast(refDraft.trim() ? "已儲存參考連結" : "已清除參考連結");
+    } catch (err: any) {
+      onToast(err.message || "更新連結失敗");
     }
   };
 
@@ -361,7 +375,7 @@ export const PlaylistTable: React.FC<Props> = ({
                   {/* 連結 */}
                   <td className="py-3.5 px-4 whitespace-nowrap">
                     <div className="flex flex-col gap-1 text-xs">
-                      {item.song_url ? (
+                      {item.song_url && (
                         <a
                           href={item.song_url}
                           target="_blank"
@@ -371,19 +385,55 @@ export const PlaylistTable: React.FC<Props> = ({
                           官網曲目
                           <ExternalLink className="w-3 h-3" />
                         </a>
-                      ) : (
-                        <span className="text-slate-600">—</span>
                       )}
-                      {item.youtube_url && (
-                        <a
-                          href={item.youtube_url}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="inline-flex items-center gap-1 text-rose-400 hover:text-rose-300"
-                        >
-                          <Youtube className="w-3 h-3" />
-                          YouTube 原片
-                        </a>
+                      {editingRefId === item.id ? (
+                        <div className="flex items-center gap-1 mt-0.5">
+                          <input
+                            type="url"
+                            value={refDraft}
+                            onChange={(e) => setRefDraft(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter") saveRefUrl(item);
+                              if (e.key === "Escape") setEditingRefId(null);
+                            }}
+                            placeholder="貼上參考網址..."
+                            autoFocus
+                            className="w-40 px-2 py-1 bg-slate-950 border border-cyan-500 rounded text-[11px] text-white"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => saveRefUrl(item)}
+                            className="text-[11px] px-2 py-1 rounded bg-cyan-600 text-white"
+                          >
+                            存
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="flex items-center gap-1.5">
+                          {item.youtube_url ? (
+                            <a
+                              href={item.youtube_url}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-1 text-rose-400 hover:text-rose-300"
+                            >
+                              <Youtube className="w-3 h-3" />
+                              參考連結
+                            </a>
+                          ) : null}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingRefId(item.id);
+                              setRefDraft(item.youtube_url || "");
+                            }}
+                            className="inline-flex items-center gap-1 text-[11px] text-slate-400 hover:text-cyan-300"
+                            title="僅貼上參考連結（不下載檔案）"
+                          >
+                            <Link2 className="w-3 h-3" />
+                            {item.youtube_url ? "編輯" : "+ 貼參考連結"}
+                          </button>
+                        </div>
                       )}
                     </div>
                   </td>

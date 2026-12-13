@@ -3,13 +3,14 @@ import {
   CheckCircle2,
   Cloud,
   Download,
+  Link2,
   Loader2,
   Volume2,
   VolumeX,
   X,
   Youtube,
 } from "lucide-react";
-import { retryUploadDrive, startMediaDownload } from "../api";
+import { retryUploadDrive, startMediaDownload, updatePlaylistItem } from "../api";
 import type { GDriveStatus, MediaJob, PlaylistItem } from "../types";
 
 interface Props {
@@ -46,6 +47,8 @@ export const YoutubeBgModal: React.FC<Props> = ({
   const [uploadToDrive, setUploadToDrive] = useState(true);
   const [submitting, setSubmitting] = useState(false);
 
+  const [savingLinkOnly, setSavingLinkOnly] = useState(false);
+
   useEffect(() => {
     if (isOpen) {
       setSelectedSongId(initialSong?.id || "");
@@ -57,6 +60,28 @@ export const YoutubeBgModal: React.FC<Props> = ({
 
   const driveConfigured =
     Boolean(gdriveStatus?.connected) || Boolean(gdriveStatus?.default_local_drive_dir);
+
+  const handleSaveReferenceLinkOnly = async () => {
+    if (!youtubeUrl.trim()) {
+      onToast("請先輸入網址");
+      return;
+    }
+    if (!selectedSongId) {
+      onToast("請先在上方「綁定到歌單歌曲」選擇要附上參考連結的歌曲");
+      return;
+    }
+    setSavingLinkOnly(true);
+    try {
+      await updatePlaylistItem(roomCode, selectedSongId, { youtube_url: youtubeUrl.trim() });
+      await onJobStarted();
+      onToast("已儲存參考連結至歌單（未執行下載與上傳）");
+      onClose();
+    } catch (err: any) {
+      onToast(err.message || "儲存參考連結失敗");
+    } finally {
+      setSavingLinkOnly(false);
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -205,18 +230,34 @@ export const YoutubeBgModal: React.FC<Props> = ({
               </div>
             )}
 
-            <button
-              type="submit"
-              disabled={submitting}
-              className="w-full py-2.5 rounded-xl bg-gradient-to-r from-rose-600 to-fuchsia-600 hover:from-rose-500 hover:to-fuchsia-500 text-white text-sm font-semibold shadow-lg shadow-rose-600/20 flex items-center justify-center gap-2 disabled:opacity-50"
-            >
-              {submitting ? (
-                <Loader2 className="w-4 h-4 animate-spin" />
-              ) : (
-                <Download className="w-4 h-4" />
-              )}
-              開始下載並儲存
-            </button>
+            <div className="flex flex-col sm:flex-row gap-2.5">
+              <button
+                type="submit"
+                disabled={submitting || savingLinkOnly}
+                className="flex-1 py-2.5 rounded-xl bg-gradient-to-r from-rose-600 to-fuchsia-600 hover:from-rose-500 hover:to-fuchsia-500 text-white text-sm font-semibold shadow-lg shadow-rose-600/20 flex items-center justify-center gap-2 disabled:opacity-50"
+              >
+                {submitting ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Download className="w-4 h-4" />
+                )}
+                開始下載並儲存
+              </button>
+
+              <button
+                type="button"
+                disabled={submitting || savingLinkOnly}
+                onClick={handleSaveReferenceLinkOnly}
+                className="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-100 text-xs font-semibold flex items-center justify-center gap-1.5 disabled:opacity-50 shrink-0"
+              >
+                {savingLinkOnly ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Link2 className="w-3.5 h-3.5 text-cyan-400" />
+                )}
+                僅儲存參考連結（不下載）
+              </button>
+            </div>
           </form>
 
           {/* Media Jobs Queue */}
