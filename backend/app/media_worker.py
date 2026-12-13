@@ -134,19 +134,40 @@ def _download_youtube_sync(
                 status_message="下載完成，正在轉換為 JOYSOUND 相容 MP4...",
             )
 
+    if mute_audio:
+        fmt = (
+            f"bv*[height<={height}][ext=mp4]+ba[ext=m4a]/"
+            f"bv*[height<={height}]+ba/"
+            f"b[height<={height}]/"
+            f"bv*[height<={height}]/"
+            f"bv*+ba/b"
+        )
+    else:
+        fmt = (
+            f"bv*[height<={height}][ext=mp4]+ba[ext=m4a]/"
+            f"bv*[height<={height}]+ba/"
+            f"b[height<={height}]/"
+            f"bv*+ba/b"
+        )
+
+    js_runtimes: dict[str, dict[str, Any]] = {}
+    if shutil.which("deno"):
+        js_runtimes["deno"] = {}
+    if shutil.which("node"):
+        js_runtimes["node"] = {}
+
     ydl_opts: dict[str, Any] = {
-        "format": (
-            f"bestvideo[height<={height}][ext=mp4]+bestaudio[ext=m4a]/"
-            f"bestvideo[height<={height}]+bestaudio/"
-            f"best[height<={height}]/best"
-        ),
+        "format": fmt,
         "outtmpl": f"{temp_stem}.%(ext)s",
         "merge_output_format": "mp4",
         "noplaylist": True,
         "quiet": True,
         "no_warnings": True,
         "progress_hooks": [progress_hook],
+        "remote_components": ["ejs:github"],
     }
+    if js_runtimes:
+        ydl_opts["js_runtimes"] = js_runtimes
 
     cookiefile = resolve_youtube_cookiefile()
     if cookiefile:
@@ -162,12 +183,18 @@ def _download_youtube_sync(
             title = str(info.get("title") or "karaoke_background")
     except Exception as exc:
         err_str = str(exc)
-        if "not a bot" in err_str.lower() or "sign in to confirm" in err_str.lower():
+        if "requested format is not available" in err_str.lower():
+            fallback_opts = {**ydl_opts, "format": "b/bv*+ba/bv*/best"}
+            with yt_dlp.YoutubeDL(fallback_opts) as ydl:
+                info = ydl.extract_info(youtube_url, download=True)
+                title = str(info.get("title") or "karaoke_background")
+        elif "not a bot" in err_str.lower() or "sign in to confirm" in err_str.lower():
             raise RuntimeError(
                 "YouTube 要求登入驗證（機器人防護）。請點右上角「雲端/分享設定」貼上 YouTube cookies.txt，"
                 "或在啟動時設定 YOUTUBE_COOKIES_B64 / YOUTUBE_COOKIES_BROWSER 環境變數。"
             ) from exc
-        raise
+        else:
+            raise
 
     raw_candidates = sorted(DOWNLOADS_DIR.glob(f"{job_id}_raw.*"))
     if not raw_candidates:
