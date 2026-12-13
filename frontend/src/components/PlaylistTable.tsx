@@ -44,6 +44,8 @@ export const PlaylistTable: React.FC<Props> = ({
   const [searchFilter, setSearchFilter] = useState("");
   const [editingWorkId, setEditingWorkId] = useState<string | null>(null);
   const [workDraft, setWorkDraft] = useState("");
+  const [editingSongUrlId, setEditingSongUrlId] = useState<string | null>(null);
+  const [songUrlDraft, setSongUrlDraft] = useState("");
   const [editingRefId, setEditingRefId] = useState<string | null>(null);
   const [refDraft, setRefDraft] = useState("");
   const [uploadingId, setUploadingId] = useState<string | null>(null);
@@ -87,6 +89,17 @@ export const PlaylistTable: React.FC<Props> = ({
       await onRefresh();
     } catch (err: any) {
       onToast(err.message || "更新作品名失敗");
+    }
+  };
+
+  const saveSongUrl = async (item: PlaylistItem) => {
+    try {
+      await updatePlaylistItem(roomCode, item.id, { song_url: songUrlDraft });
+      setEditingSongUrlId(null);
+      await onRefresh();
+      onToast(songUrlDraft.trim() ? "已更新歌曲連結" : "已清除歌曲連結");
+    } catch (err: any) {
+      onToast(err.message || "更新連結失敗");
     }
   };
 
@@ -374,17 +387,55 @@ export const PlaylistTable: React.FC<Props> = ({
 
                   {/* 連結 */}
                   <td className="py-3.5 px-4 whitespace-nowrap">
-                    <div className="flex flex-col gap-1 text-xs">
-                      {item.song_url && (
-                        <a
-                          href={item.song_url}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="inline-flex items-center gap-1 text-fuchsia-300 hover:text-fuchsia-200"
-                        >
-                          官網曲目
-                          <ExternalLink className="w-3 h-3" />
-                        </a>
+                    <div className="flex flex-col gap-1.5 text-xs">
+                      {editingSongUrlId === item.id ? (
+                        <div className="flex items-center gap-1">
+                          <input
+                            type="url"
+                            value={songUrlDraft}
+                            onChange={(e) => setSongUrlDraft(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter") saveSongUrl(item);
+                              if (e.key === "Escape") setEditingSongUrlId(null);
+                            }}
+                            placeholder="貼上曲目/官網連結..."
+                            autoFocus
+                            className="w-40 px-2 py-1 bg-slate-950 border border-fuchsia-500 rounded text-[11px] text-white"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => saveSongUrl(item)}
+                            className="text-[11px] px-2 py-1 rounded bg-fuchsia-600 text-white"
+                          >
+                            存
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="flex items-center gap-1.5">
+                          {item.song_url ? (
+                            <a
+                              href={item.song_url}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-1 text-fuchsia-300 hover:text-fuchsia-200"
+                            >
+                              官網曲目
+                              <ExternalLink className="w-3 h-3" />
+                            </a>
+                          ) : null}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingSongUrlId(item.id);
+                              setSongUrlDraft(item.song_url || "");
+                            }}
+                            className="inline-flex items-center gap-1 text-[11px] text-slate-400 hover:text-fuchsia-300"
+                            title="編輯主連結"
+                          >
+                            <Edit3 className="w-3 h-3" />
+                            {item.song_url ? "編輯" : "+ 主連結"}
+                          </button>
+                        </div>
                       )}
                       {editingRefId === item.id ? (
                         <div className="flex items-center gap-1 mt-0.5">
