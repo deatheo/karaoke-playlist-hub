@@ -15,6 +15,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from .db import (
+    DATA_DIR,
     DOWNLOADS_DIR,
     generate_room_code,
     get_conn,
@@ -127,6 +128,8 @@ class DriveSettingsReq(BaseModel):
     google_client_secret: str = ""
     google_default_folder_id: str = ""
     default_local_drive_dir: str = ""
+    youtube_cookies_txt: str = ""
+    clear_youtube_cookies: bool = False
 
 
 class PreviewSheetReq(BaseModel):
@@ -895,6 +898,12 @@ def update_gdrive_settings(req: DriveSettingsReq) -> dict[str, Any]:
         set_setting("google_client_secret", req.google_client_secret.strip())
     set_setting("google_default_folder_id", req.google_default_folder_id.strip())
     set_setting("default_local_drive_dir", req.default_local_drive_dir.strip())
+    if req.clear_youtube_cookies:
+        set_setting("youtube_cookies_txt", "")
+        cookie_file = DATA_DIR / "youtube_cookies.txt"
+        cookie_file.unlink(missing_ok=True)
+    elif req.youtube_cookies_txt.strip():
+        set_setting("youtube_cookies_txt", req.youtube_cookies_txt.strip())
     return get_gdrive_status()
 
 

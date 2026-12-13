@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import os
 import re
 import shutil
 import subprocess
@@ -10,8 +12,33 @@ from typing import Any
 
 import yt_dlp
 
-from .db import DOWNLOADS_DIR, get_conn, get_setting, row_to_dict, utc_now
+from .db import DATA_DIR, DOWNLOADS_DIR, get_conn, get_setting, row_to_dict, utc_now
 from .gdrive import get_saved_credentials, upload_file_to_gdrive
+
+
+def resolve_youtube_cookiefile() -> Path | None:
+    """Resolve YouTube Netscape cookies.txt from settings, file, or env vars."""
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    cookie_path = DATA_DIR / "youtube_cookies.txt"
+
+    raw_txt = get_setting("youtube_cookies_txt").strip() or os.environ.get("YOUTUBE_COOKIES_TXT", "").strip()
+    if raw_txt:
+        cookie_path.write_text(raw_txt + "\n", encoding="utf-8")
+        return cookie_path
+
+    b64 = os.environ.get("YOUTUBE_COOKIES_B64", "").strip()
+    if b64:
+        try:
+            decoded = base64.b64decode(b64).decode("utf-8")
+            if decoded.strip():
+                cookie_path.write_text(decoded, encoding="utf-8")
+                return cookie_path
+        except Exception:
+            pass
+
+    if cookie_path.exists() and cookie_path.stat().st_size > 0:
+        return cookie_path
+    return None
 
 
 def _sanitize_filename(name: str) -> str:
@@ -121,9 +148,26 @@ def _download_youtube_sync(
         "progress_hooks": [progress_hook],
     }
 
-    with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-        info = ydl.extract_info(youtube_url, download=True)
-        title = str(info.get("title") or "karaoke_background")
+    cookiefile = resolve_youtube_cookiefile()
+    if cookiefile:
+        ydl_opts["cookiefile"] = str(cookiefile)
+    else:
+        browser = os.environ.get("YOUTUBE_COOKIES_BROWSER", "").strip()
+        if browser:
+            ydl_opts["cookiesfrombrowser"] = (browser,)
+
+    try:
+        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+            info = ydl.extract_info(youtube_url, download=True)
+            title = str(info.get("title") or "karaoke_background")
+    except Exception as exc:
+        err_str = str(exc)
+        if "not a bot" in err_str.lower() or "sign in to confirm" in err_str.lower():
+            raise RuntimeError(
+                "YouTube 要求登入驗證（機器人防護）。請點右上角「雲端/分享設定」貼上 YouTube cookies.txt，"
+                "或在啟動時設定 YOUTUBE_COOKIES_B64 / YOUTUBE_COOKIES_BROWSER 環境變數。"
+            ) from exc
+        raise
 
     raw_candidates = sorted(DOWNLOADS_DIR.glob(f"{job_id}_raw.*"))
     if not raw_candidates:

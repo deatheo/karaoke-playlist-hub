@@ -107,6 +107,7 @@ export interface GDriveStatus {
   default_local_drive_dir: string;
   detected_local_drive_dirs: string[];
   refresh_token_preview?: string;
+  youtube_cookies_configured?: boolean;
 }
 
 export interface SheetPreviewResult {

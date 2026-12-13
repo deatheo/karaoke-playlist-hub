@@ -10,7 +10,7 @@ from google.auth.transport.requests import Request
 from google.oauth2.credentials import Credentials
 from google_auth_oauthlib.flow import Flow
 
-from .db import get_setting, set_setting
+from .db import DATA_DIR, get_setting, set_setting
 
 SCOPES = [
     "https://www.googleapis.com/auth/drive.file",
@@ -138,6 +138,12 @@ def detect_local_drive_dirs() -> list[str]:
 def get_gdrive_status() -> dict[str, Any]:
     creds = get_saved_credentials()
     config = get_oauth_client_config()
+    yt_cookies_ok = bool(
+        get_setting("youtube_cookies_txt").strip()
+        or os.environ.get("YOUTUBE_COOKIES_TXT", "").strip()
+        or os.environ.get("YOUTUBE_COOKIES_B64", "").strip()
+        or (DATA_DIR / "youtube_cookies.txt").exists()
+    )
     return {
         "oauth_configured": config is not None,
         "connected": creds is not None,
@@ -147,6 +153,7 @@ def get_gdrive_status() -> dict[str, Any]:
         "default_local_drive_dir": get_setting("default_local_drive_dir"),
         "detected_local_drive_dirs": detect_local_drive_dirs(),
         "refresh_token_preview": get_refresh_token_for_env() if creds else "",
+        "youtube_cookies_configured": yt_cookies_ok,
     }
 
 

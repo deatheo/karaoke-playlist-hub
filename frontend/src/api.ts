@@ -189,6 +189,8 @@ export async function updateGDriveSettings(payload: {
   google_client_secret?: string;
   google_default_folder_id?: string;
   default_local_drive_dir?: string;
+  youtube_cookies_txt?: string;
+  clear_youtube_cookies?: boolean;
 }): Promise<GDriveStatus> {
   return request("/api/gdrive/settings", {
     method: "POST",

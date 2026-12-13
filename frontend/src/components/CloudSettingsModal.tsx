@@ -33,6 +33,7 @@ export const CloudSettingsModal: React.FC<Props> = ({
   const [clientSecret, setClientSecret] = useState("");
   const [folderId, setFolderId] = useState("");
   const [localDriveDir, setLocalDriveDir] = useState("");
+  const [ytCookiesTxt, setYtCookiesTxt] = useState("");
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -66,9 +67,11 @@ export const CloudSettingsModal: React.FC<Props> = ({
         google_client_secret: clientSecret,
         google_default_folder_id: folderId,
         default_local_drive_dir: localDriveDir,
+        youtube_cookies_txt: ytCookiesTxt,
       });
+      setYtCookiesTxt("");
       await onStatusChanged();
-      onToast("已儲存 Google Drive 設定");
+      onToast("已儲存雲端與 YouTube 設定");
     } catch (err: any) {
       onToast(err.message || "儲存設定失敗");
     } finally {
@@ -282,6 +285,50 @@ export const CloudSettingsModal: React.FC<Props> = ({
                       ))}
                     </div>
                   )}
+              </div>
+
+              {/* Section 4: YouTube Cookies for yt-dlp */}
+              <div className="pt-3 border-t border-slate-800 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="font-semibold text-white text-xs">
+                    YouTube Cookies 設定（解決「Sign in to confirm you&apos;re not a bot」）
+                  </div>
+                  {gdriveStatus?.youtube_cookies_configured ? (
+                    <div className="flex items-center gap-2">
+                      <span className="text-[11px] px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-300">
+                        已設定 Cookies
+                      </span>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await updateGDriveSettings({ clear_youtube_cookies: true });
+                          await onStatusChanged();
+                          onToast("已清除 YouTube Cookies");
+                        }}
+                        className="text-[11px] text-rose-300 hover:text-rose-200 underline"
+                      >
+                        清除
+                      </button>
+                    </div>
+                  ) : (
+                    <span className="text-[11px] text-slate-500">尚未設定</span>
+                  )}
+                </div>
+                <textarea
+                  rows={3}
+                  value={ytCookiesTxt}
+                  onChange={(e) => setYtCookiesTxt(e.target.value)}
+                  placeholder={
+                    gdriveStatus?.youtube_cookies_configured
+                      ? "已設定（如需更新請重新貼上 Netscape cookies.txt 內容）"
+                      : "貼上 Netscape 格式的 cookies.txt 內容（以 # Netscape HTTP Cookie File 開頭）..."
+                  }
+                  className="w-full p-2.5 bg-slate-950 border border-slate-800 rounded-lg text-[11px] text-white font-mono placeholder-slate-500"
+                />
+                <p className="text-[11px] text-slate-400">
+                  在 Render 等雲端主機下載 YouTube 時常需登入驗證；可透過瀏覽器擴充功能（如 Get cookies.txt LOCALLY）匯出無痕視窗登入 YouTube 後的{" "}
+                  <code className="text-cyan-300">cookies.txt</code> 貼於此處（或轉成 Base64 設於 Render 環境變數 <code className="text-cyan-300">YOUTUBE_COOKIES_B64</code>）。
+                </p>
               </div>
 
               <div className="flex justify-end pt-2">
