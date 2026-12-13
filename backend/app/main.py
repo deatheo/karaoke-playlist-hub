@@ -63,6 +63,17 @@ app.add_middleware(
 @app.on_event("startup")
 def on_startup() -> None:
     init_db()
+    # Mark any unfinished download jobs from a previous crashed/restarted container as failed
+    with get_conn() as conn:
+        conn.execute(
+            """
+            UPDATE media_jobs
+            SET status = 'failed',
+                status_message = '任務因伺服器重啟中斷',
+                error_message = '伺服器重啟或重新部署，請重新點選下載'
+            WHERE status IN ('pending', 'downloading', 'processing', 'uploading_drive')
+            """
+        )
 
 
 # ---------- Pydantic Models ----------

@@ -6,6 +6,7 @@ import os
 import re
 import shutil
 import subprocess
+import time
 import uuid
 from pathlib import Path
 from typing import Any
@@ -105,6 +106,41 @@ def create_media_job(
     return job
 
 
+def _probe_video_audio_codecs(file_path: Path) -> tuple[str, str]:
+    ffprobe_bin = shutil.which("ffprobe")
+    if not ffprobe_bin:
+        return "", ""
+    try:
+        v_codec = ""
+        a_codec = ""
+        proc = subprocess.run(
+            [
+                ffprobe_bin,
+                "-v",
+                "error",
+                "-show_entries",
+                "stream=codec_type,codec_name",
+                "-of",
+                "csv=p=0",
+                str(file_path),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        for ln in proc.stdout.splitlines():
+            parts = [p.strip() for p in ln.split(",")]
+            if len(parts) == 2:
+                name, ctype = parts
+                if ctype == "video" and not v_codec:
+                    v_codec = name.lower()
+                elif ctype == "audio" and not a_codec:
+                    a_codec = name.lower()
+        return v_codec, a_codec
+    except Exception:
+        return "", ""
+
+
 def _download_youtube_sync(
     job_id: str,
     youtube_url: str,
@@ -114,19 +150,33 @@ def _download_youtube_sync(
     """Download YouTube video as JOYSOUND-friendly H.264/AAC MP4 using yt-dlp + ffmpeg."""
     height = 1080 if quality == "1080p" else 720
     temp_stem = DOWNLOADS_DIR / f"{job_id}_raw"
+    last_progress = {"ts": 0.0, "pct": -1}
 
     def progress_hook(d: dict[str, Any]) -> None:
-        if d.get("status") == "downloading":
+        status = d.get("status")
+        if status == "downloading":
             total = d.get("total_bytes") or d.get("total_bytes_estimate") or 0
             downloaded = d.get("downloaded_bytes") or 0
-            pct = int(min(75, (downloaded / total) * 75)) if total > 0 else 25
-            _update_job(
-                job_id,
-                status="downloading",
-                progress=pct,
-                status_message=f"正在下載 YouTube 影片 ({pct}%)...",
-            )
-        elif d.get("status") == "finished":
+            frag_idx = d.get("fragment_index") or 0
+            frag_cnt = d.get("fragment_count") or 0
+            if total > 0:
+                pct = int(max(6, min(75, (downloaded / total) * 75)))
+            elif frag_cnt > 0:
+                pct = int(max(6, min(75, (frag_idx / frag_cnt) * 75)))
+            else:
+                pct = 25
+
+            now = time.monotonic()
+            if pct >= last_progress["pct"] + 4 or (now - last_progress["ts"]) >= 2.5:
+                last_progress["ts"] = now
+                last_progress["pct"] = pct
+                _update_job(
+                    job_id,
+                    status="downloading",
+                    progress=pct,
+                    status_message=f"正在下載 YouTube 影片 ({pct}%)...",
+                )
+        elif status == "finished":
             _update_job(
                 job_id,
                 status="processing",
@@ -134,21 +184,14 @@ def _download_youtube_sync(
                 status_message="下載完成，正在轉換為 JOYSOUND 相容 MP4...",
             )
 
-    if mute_audio:
-        fmt = (
-            f"bv*[height<={height}][ext=mp4]+ba[ext=m4a]/"
-            f"bv*[height<={height}]+ba/"
-            f"b[height<={height}]/"
-            f"bv*[height<={height}]/"
-            f"bv*+ba/b"
-        )
-    else:
-        fmt = (
-            f"bv*[height<={height}][ext=mp4]+ba[ext=m4a]/"
-            f"bv*[height<={height}]+ba/"
-            f"b[height<={height}]/"
-            f"bv*+ba/b"
-        )
+    fmt = (
+        f"bv*[height<={height}][vcodec^=avc1][protocol^=http]+ba[acodec^=mp4a][protocol^=http]/"
+        f"bv*[height<={height}][ext=mp4]+ba[ext=m4a]/"
+        f"bv*[height<={height}][vcodec^=avc1]+ba/"
+        f"bv*[height<={height}]+ba/"
+        f"b[height<={height}]/"
+        f"bv*+ba/b"
+    )
 
     js_runtimes: dict[str, dict[str, Any]] = {}
     if shutil.which("deno"):
@@ -163,6 +206,9 @@ def _download_youtube_sync(
         "noplaylist": True,
         "quiet": True,
         "no_warnings": True,
+        "socket_timeout": 20,
+        "retries": 3,
+        "fragment_retries": 3,
         "progress_hooks": [progress_hook],
         "remote_components": ["ejs:github"],
     }
@@ -177,6 +223,7 @@ def _download_youtube_sync(
         if browser:
             ydl_opts["cookiesfrombrowser"] = (browser,)
 
+    print(f"[media:{job_id[:8]}] Starting yt-dlp download: {youtube_url}", flush=True)
     try:
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
             info = ydl.extract_info(youtube_url, download=True)
@@ -208,41 +255,52 @@ def _download_youtube_sync(
 
     ffmpeg_bin = shutil.which("ffmpeg")
     if ffmpeg_bin:
+        v_codec, a_codec = _probe_video_audio_codecs(raw_file)
+        is_h264 = v_codec == "h264"
         _update_job(
             job_id,
             status="processing",
             progress=82,
             video_title=title,
             status_message=(
-                "正在使用 FFmpeg 製作靜音背景 MP4 (H.264)..."
-                if mute_audio
-                else "正在封裝為 JOYSOUND 相容 MP4..."
+                "正在快速封裝為靜音 H.264 MP4..."
+                if (mute_audio and is_h264)
+                else (
+                    "正在使用 FFmpeg 製作靜音背景 MP4..."
+                    if mute_audio
+                    else "正在封裝為 JOYSOUND 相容 MP4..."
+                )
             ),
         )
-        cmd = [
-            ffmpeg_bin,
-            "-y",
-            "-i",
-            str(raw_file),
-            "-c:v",
-            "libx264",
-            "-preset",
-            "fast",
-            "-crf",
-            "23",
-            "-pix_fmt",
-            "yuv420p",
-            "-movflags",
-            "+faststart",
-        ]
+        cmd = [ffmpeg_bin, "-y", "-i", str(raw_file)]
+        if is_h264:
+            cmd.extend(["-c:v", "copy"])
+        else:
+            cmd.extend(
+                [
+                    "-c:v",
+                    "libx264",
+                    "-preset",
+                    "ultrafast",
+                    "-threads",
+                    "1",
+                    "-crf",
+                    "24",
+                    "-pix_fmt",
+                    "yuv420p",
+                ]
+            )
         if mute_audio:
             cmd.append("-an")
+        elif a_codec in ("aac", "mp3"):
+            cmd.extend(["-c:a", "copy"])
         else:
             cmd.extend(["-c:a", "aac", "-b:a", "192k"])
-        cmd.append(str(final_path))
-        proc = subprocess.run(cmd, capture_output=True, text=True)
+        cmd.extend(["-movflags", "+faststart", str(final_path)])
+
+        print(f"[media:{job_id[:8]}] Running ffmpeg (v={v_codec}, a={a_codec}, mute={mute_audio})", flush=True)
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
         if proc.returncode != 0 or not final_path.exists():
-            # Fallback: copy raw mp4 if libx264 fails
             shutil.move(str(raw_file), str(final_path))
         else:
             raw_file.unlink(missing_ok=True)
