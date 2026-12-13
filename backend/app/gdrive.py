@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import secrets
 from pathlib import Path
 from typing import Any
 
@@ -79,25 +80,39 @@ def get_refresh_token_for_env() -> str:
         return ""
 
 
-def build_auth_url(redirect_uri: str, state: str = "karaoke") -> str:
+def build_auth_url(redirect_uri: str, state: str = "") -> str:
     config = get_oauth_client_config()
     if not config:
         raise ValueError("尚未設定 Google OAuth Client ID 與 Client Secret")
+    state_token = state or secrets.token_urlsafe(16)
     flow = Flow.from_client_config(config, scopes=SCOPES, redirect_uri=redirect_uri)
-    auth_url, _ = flow.authorization_url(
+    auth_url, returned_state = flow.authorization_url(
         access_type="offline",
         include_granted_scopes="true",
         prompt="consent",
-        state=state,
+        state=state_token,
     )
+    if getattr(flow, "code_verifier", None):
+        set_setting(f"oauth_verifier:{returned_state or state_token}", str(flow.code_verifier))
     return auth_url
 
 
-def exchange_code_for_token(code: str, redirect_uri: str) -> dict[str, Any]:
+def exchange_code_for_token(
+    code: str, redirect_uri: str, state: str = ""
+) -> dict[str, Any]:
     config = get_oauth_client_config()
     if not config:
         raise ValueError("尚未設定 Google OAuth Client ID 與 Client Secret")
-    flow = Flow.from_client_config(config, scopes=SCOPES, redirect_uri=redirect_uri)
+    verifier = get_setting(f"oauth_verifier:{state}") if state else ""
+    if state and verifier:
+        set_setting(f"oauth_verifier:{state}", "")
+    flow = Flow.from_client_config(
+        config,
+        scopes=SCOPES,
+        redirect_uri=redirect_uri,
+        code_verifier=verifier or None,
+        autogenerate_code_verifier=False,
+    )
     flow.fetch_token(code=code)
     creds = flow.credentials
     set_setting("google_oauth_token_json", creds.to_json())

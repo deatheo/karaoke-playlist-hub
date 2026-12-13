@@ -907,11 +907,20 @@ def update_gdrive_settings(req: DriveSettingsReq) -> dict[str, Any]:
     return get_gdrive_status()
 
 
+def _resolve_redirect_uri(request: Request) -> str:
+    env_uri = os.environ.get("GOOGLE_REDIRECT_URI", "").strip()
+    if env_uri:
+        return env_uri
+    uri = str(request.url_for("gdrive_oauth_callback"))
+    fwd_proto = request.headers.get("x-forwarded-proto", "").lower()
+    if fwd_proto == "https" and uri.startswith("http://"):
+        uri = "https://" + uri[len("http://"):]
+    return uri
+
+
 @app.get("/api/gdrive/auth-url")
 def gdrive_auth_url(request: Request) -> dict[str, str]:
-    redirect_uri = os.environ.get("GOOGLE_REDIRECT_URI") or str(
-        request.url_for("gdrive_oauth_callback")
-    )
+    redirect_uri = _resolve_redirect_uri(request)
     try:
         url = build_auth_url(redirect_uri=redirect_uri)
         return {"auth_url": url, "redirect_uri": redirect_uri}
@@ -920,7 +929,9 @@ def gdrive_auth_url(request: Request) -> dict[str, str]:
 
 
 @app.get("/api/gdrive/callback", name="gdrive_oauth_callback")
-def gdrive_oauth_callback(request: Request, code: str = "", error: str = "") -> HTMLResponse:
+def gdrive_oauth_callback(
+    request: Request, code: str = "", error: str = "", state: str = ""
+) -> HTMLResponse:
     if error:
         return HTMLResponse(
             f"<html><body style='font-family:sans-serif;padding:24px;'><h3>授權取消或失敗：{error}</h3><p>請關閉此視窗並重試。</p></body></html>",
@@ -928,11 +939,9 @@ def gdrive_oauth_callback(request: Request, code: str = "", error: str = "") -> 
         )
     if not code:
         return HTMLResponse("Missing code", status_code=400)
-    redirect_uri = os.environ.get("GOOGLE_REDIRECT_URI") or str(
-        request.url_for("gdrive_oauth_callback")
-    )
+    redirect_uri = _resolve_redirect_uri(request)
     try:
-        user = exchange_code_for_token(code=code, redirect_uri=redirect_uri)
+        user = exchange_code_for_token(code=code, redirect_uri=redirect_uri, state=state)
         email = user.get("emailAddress", "")
         return HTMLResponse(
             f"""

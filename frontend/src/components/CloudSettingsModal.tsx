@@ -81,6 +81,15 @@ export const CloudSettingsModal: React.FC<Props> = ({
 
   const handleConnectGoogle = async () => {
     try {
+      if (clientId.trim() || clientSecret.trim()) {
+        await updateGDriveSettings({
+          google_client_id: clientId,
+          google_client_secret: clientSecret,
+          google_default_folder_id: folderId,
+          default_local_drive_dir: localDriveDir,
+        });
+        await onStatusChanged();
+      }
       const { auth_url } = await getGDriveAuthUrl();
       window.open(auth_url, "gdrive_oauth", "width=540,height=680");
     } catch (err: any) {
