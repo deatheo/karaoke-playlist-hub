@@ -42,9 +42,18 @@ def resolve_youtube_cookiefile() -> Path | None:
     return None
 
 
-def _sanitize_filename(name: str) -> str:
+def _sanitize_filename(name: str, max_bytes: int = 150) -> str:
     cleaned = re.sub(r'[\\/:*?"<>|\x00-\x1f]+', "_", name).strip()
-    return (cleaned[:90] or "karaoke_bg").strip("._ ")
+    out_chars: list[str] = []
+    byte_len = 0
+    for ch in cleaned:
+        ch_bytes = len(ch.encode("utf-8"))
+        if byte_len + ch_bytes > max_bytes:
+            break
+        out_chars.append(ch)
+        byte_len += ch_bytes
+    result = "".join(out_chars).strip("._ ")
+    return result or "karaoke_bg"
 
 
 def _update_job(job_id: str, **fields: Any) -> None:
