@@ -22,6 +22,7 @@ from .db import (
     get_setting,
     hash_passcode,
     init_db,
+    is_postgres,
     row_to_dict,
     set_setting,
     utc_now,
@@ -236,7 +237,7 @@ def _list_room_playlist(room_code: str) -> list[dict[str, Any]]:
 
 @app.get("/api/health")
 def health() -> dict[str, str]:
-    return {"status": "ok"}
+    return {"status": "ok", "database": "postgres" if is_postgres() else "sqlite"}
 
 
 @app.post("/api/rooms")

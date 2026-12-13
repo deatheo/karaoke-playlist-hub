@@ -138,6 +138,15 @@ def test_room_and_playlist_flow() -> None:
         unlink = client.delete(f"/api/rooms/{room_code}/sheet-sync")
         assert unlink.status_code == 200
 
+        # 11. Verify Postgres SQL placeholder translation & health db field
+        from app.db import _translate_qmark_to_pg
+        assert _translate_qmark_to_pg("SELECT * FROM rooms WHERE code = ? AND name != '?'") == (
+            "SELECT * FROM rooms WHERE code = %s AND name != '?'"
+        )
+        h = client.get("/api/health").json()
+        assert h["status"] == "ok"
+        assert h["database"] == "sqlite"
+
 
 async def test_live_karaoke_search() -> None:
     js_res = await search_joysound("鬼滅", search_type="work", limit=10)
