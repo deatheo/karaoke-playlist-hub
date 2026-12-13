@@ -1,0 +1,14 @@
+# Python
+backend/.venv/
+backend/data/
+__pycache__/
+*.pyc
+
+# Node
+frontend/node_modules/
+frontend/dist/
+
+# Env & secrets
+.env
+credentials.json
+token.json

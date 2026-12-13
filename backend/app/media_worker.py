@@ -1,0 +1,268 @@
+from __future__ import annotations
+
+import asyncio
+import re
+import shutil
+import subprocess
+import uuid
+from pathlib import Path
+from typing import Any
+
+import yt_dlp
+
+from .db import DOWNLOADS_DIR, get_conn, get_setting, row_to_dict, utc_now
+from .gdrive import get_saved_credentials, upload_file_to_gdrive
+
+
+def _sanitize_filename(name: str) -> str:
+    cleaned = re.sub(r'[\\/:*?"<>|\x00-\x1f]+', "_", name).strip()
+    return (cleaned[:90] or "karaoke_bg").strip("._ ")
+
+
+def _update_job(job_id: str, **fields: Any) -> None:
+    if not fields:
+        return
+    cols = ", ".join(f"{k} = ?" for k in fields.keys())
+    vals = list(fields.values()) + [job_id]
+    with get_conn() as conn:
+        conn.execute(f"UPDATE media_jobs SET {cols} WHERE id = ?", vals)
+
+
+def create_media_job(
+    room_code: str,
+    youtube_url: str,
+    requested_by: str,
+    playlist_item_id: str = "",
+    mute_audio: bool = True,
+    quality: str = "720p",
+    upload_to_drive: bool = True,
+    drive_folder_id: str = "",
+    local_drive_dir: str = "",
+) -> dict[str, Any]:
+    job_id = str(uuid.uuid4())
+    now = utc_now()
+    with get_conn() as conn:
+        conn.execute(
+            """
+            INSERT INTO media_jobs (
+                id, room_code, playlist_item_id, youtube_url, requested_by,
+                mute_audio, quality, status, progress, status_message, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', 0, '排隊等待下載中...', ?)
+            """,
+            (
+                job_id,
+                room_code,
+                playlist_item_id,
+                youtube_url.strip(),
+                requested_by.strip() or "Guest",
+                1 if mute_audio else 0,
+                quality,
+                now,
+            ),
+        )
+        if playlist_item_id:
+            conn.execute(
+                "UPDATE playlist_items SET youtube_url = ?, media_job_id = ? WHERE id = ? AND room_code = ?",
+                (youtube_url.strip(), job_id, playlist_item_id, room_code),
+            )
+        row = conn.execute("SELECT * FROM media_jobs WHERE id = ?", (job_id,)).fetchone()
+    job = row_to_dict(row) or {}
+    asyncio.create_task(
+        _run_media_pipeline(
+            job_id=job_id,
+            upload_to_drive=upload_to_drive,
+            drive_folder_id=drive_folder_id,
+            local_drive_dir=local_drive_dir,
+        )
+    )
+    return job
+
+
+def _download_youtube_sync(
+    job_id: str,
+    youtube_url: str,
+    quality: str,
+    mute_audio: bool,
+) -> tuple[Path, str, str]:
+    """Download YouTube video as JOYSOUND-friendly H.264/AAC MP4 using yt-dlp + ffmpeg."""
+    height = 1080 if quality == "1080p" else 720
+    temp_stem = DOWNLOADS_DIR / f"{job_id}_raw"
+
+    def progress_hook(d: dict[str, Any]) -> None:
+        if d.get("status") == "downloading":
+            total = d.get("total_bytes") or d.get("total_bytes_estimate") or 0
+            downloaded = d.get("downloaded_bytes") or 0
+            pct = int(min(75, (downloaded / total) * 75)) if total > 0 else 25
+            _update_job(
+                job_id,
+                status="downloading",
+                progress=pct,
+                status_message=f"正在下載 YouTube 影片 ({pct}%)...",
+            )
+        elif d.get("status") == "finished":
+            _update_job(
+                job_id,
+                status="processing",
+                progress=78,
+                status_message="下載完成，正在轉換為 JOYSOUND 相容 MP4...",
+            )
+
+    ydl_opts: dict[str, Any] = {
+        "format": (
+            f"bestvideo[height<={height}][ext=mp4]+bestaudio[ext=m4a]/"
+            f"bestvideo[height<={height}]+bestaudio/"
+            f"best[height<={height}]/best"
+        ),
+        "outtmpl": f"{temp_stem}.%(ext)s",
+        "merge_output_format": "mp4",
+        "noplaylist": True,
+        "quiet": True,
+        "no_warnings": True,
+        "progress_hooks": [progress_hook],
+    }
+
+    with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+        info = ydl.extract_info(youtube_url, download=True)
+        title = str(info.get("title") or "karaoke_background")
+
+    raw_candidates = sorted(DOWNLOADS_DIR.glob(f"{job_id}_raw.*"))
+    if not raw_candidates:
+        raise RuntimeError("yt-dlp 未產生輸出檔案")
+    raw_file = raw_candidates[0]
+
+    safe_title = _sanitize_filename(title)
+    suffix = "_bg_mute" if mute_audio else "_bg"
+    final_filename = f"{safe_title}_{job_id[:6]}{suffix}.mp4"
+    final_path = DOWNLOADS_DIR / final_filename
+
+    ffmpeg_bin = shutil.which("ffmpeg")
+    if ffmpeg_bin:
+        _update_job(
+            job_id,
+            status="processing",
+            progress=82,
+            video_title=title,
+            status_message=(
+                "正在使用 FFmpeg 製作靜音背景 MP4 (H.264)..."
+                if mute_audio
+                else "正在封裝為 JOYSOUND 相容 MP4..."
+            ),
+        )
+        cmd = [
+            ffmpeg_bin,
+            "-y",
+            "-i",
+            str(raw_file),
+            "-c:v",
+            "libx264",
+            "-preset",
+            "fast",
+            "-crf",
+            "23",
+            "-pix_fmt",
+            "yuv420p",
+            "-movflags",
+            "+faststart",
+        ]
+        if mute_audio:
+            cmd.append("-an")
+        else:
+            cmd.extend(["-c:a", "aac", "-b:a", "192k"])
+        cmd.append(str(final_path))
+        proc = subprocess.run(cmd, capture_output=True, text=True)
+        if proc.returncode != 0 or not final_path.exists():
+            # Fallback: copy raw mp4 if libx264 fails
+            shutil.move(str(raw_file), str(final_path))
+        else:
+            raw_file.unlink(missing_ok=True)
+    else:
+        shutil.move(str(raw_file), str(final_path))
+
+    return final_path, final_filename, title
+
+
+async def _run_media_pipeline(
+    job_id: str,
+    upload_to_drive: bool,
+    drive_folder_id: str,
+    local_drive_dir: str,
+) -> None:
+    with get_conn() as conn:
+        job = row_to_dict(conn.execute("SELECT * FROM media_jobs WHERE id = ?", (job_id,)).fetchone())
+    if not job:
+        return
+
+    try:
+        _update_job(job_id, status="downloading", progress=5, status_message="正在解析 YouTube 影片資訊...")
+        final_path, final_filename, title = await asyncio.to_thread(
+            _download_youtube_sync,
+            job_id,
+            job["youtube_url"],
+            job["quality"],
+            bool(job["mute_audio"]),
+        )
+        size_bytes = final_path.stat().st_size if final_path.exists() else 0
+        _update_job(
+            job_id,
+            video_title=title,
+            local_filename=final_filename,
+            file_size_bytes=size_bytes,
+            progress=88,
+        )
+
+        # Optional 1: Copy to local Google Drive Desktop sync folder
+        target_local_dir = local_drive_dir.strip() or get_setting("default_local_drive_dir").strip()
+        local_drive_saved = ""
+        if target_local_dir:
+            dest_dir = Path(target_local_dir).expanduser()
+            if dest_dir.exists() and dest_dir.is_dir():
+                sub = dest_dir / "Karaoke-Backgrounds"
+                sub.mkdir(parents=True, exist_ok=True)
+                dest_file = sub / final_filename
+                await asyncio.to_thread(shutil.copy2, final_path, dest_file)
+                local_drive_saved = str(dest_file)
+                _update_job(job_id, local_drive_path=local_drive_saved, progress=92)
+
+        # Optional 2: Upload via Google Drive API if connected
+        gdrive_id = ""
+        gdrive_link = ""
+        if upload_to_drive and get_saved_credentials() is not None:
+            _update_job(
+                job_id,
+                status="uploading_drive",
+                progress=93,
+                status_message="正在上傳至 Google Drive...",
+            )
+            res = await asyncio.to_thread(
+                upload_file_to_gdrive,
+                final_path,
+                final_filename,
+                drive_folder_id,
+                True,
+            )
+            gdrive_id = res["file_id"]
+            gdrive_link = res["web_link"]
+
+        msg = "完成！可直接下載 MP4"
+        if gdrive_link and local_drive_saved:
+            msg = "完成！已上傳至 Google Drive 並同步至本機資料夾"
+        elif gdrive_link:
+            msg = "完成！已自動儲存至 Google Drive"
+        elif local_drive_saved:
+            msg = "完成！已儲存至本機 Google Drive 同步資料夾"
+
+        _update_job(
+            job_id,
+            status="completed",
+            progress=100,
+            status_message=msg,
+            gdrive_file_id=gdrive_id,
+            gdrive_web_link=gdrive_link,
+        )
+    except Exception as exc:
+        _update_job(
+            job_id,
+            status="failed",
+            status_message="下載或上傳失敗",
+            error_message=str(exc)[:500],
+        )

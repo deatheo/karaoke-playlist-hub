@@ -1,0 +1,492 @@
+import React, { useMemo, useState } from "react";
+import {
+  CheckCircle2,
+  Cloud,
+  Copy,
+  Download,
+  Edit3,
+  ExternalLink,
+  FileDown,
+  FileSpreadsheet,
+  Loader2,
+  Trash2,
+  Video,
+  Youtube,
+} from "lucide-react";
+import { deletePlaylistItem, retryUploadDrive, updatePlaylistItem } from "../api";
+import type { PlaylistItem } from "../types";
+
+interface Props {
+  roomCode: string;
+  sheetUrl?: string;
+  nickname: string;
+  items: PlaylistItem[];
+  onRefresh: () => Promise<void>;
+  onOpenYoutubeForSong: (item: PlaylistItem) => void;
+  onOpenImportModal: () => void;
+  onOpenSheetSyncModal: () => void;
+  onToast: (msg: string) => void;
+}
+
+export const PlaylistTable: React.FC<Props> = ({
+  roomCode,
+  sheetUrl,
+  nickname,
+  items,
+  onRefresh,
+  onOpenYoutubeForSong,
+  onOpenImportModal,
+  onOpenSheetSyncModal,
+  onToast,
+}) => {
+  const [filterSystem, setFilterSystem] = useState<"ALL" | "JOYSOUND" | "DAM" | "HONNIN" | "MINE">("ALL");
+  const [searchFilter, setSearchFilter] = useState("");
+  const [editingWorkId, setEditingWorkId] = useState<string | null>(null);
+  const [workDraft, setWorkDraft] = useState("");
+  const [uploadingId, setUploadingId] = useState<string | null>(null);
+
+  const filtered = useMemo(() => {
+    return items.filter((item) => {
+      if (filterSystem === "JOYSOUND" && item.system !== "JOYSOUND") return false;
+      if (filterSystem === "DAM" && item.system !== "DAM") return false;
+      if (filterSystem === "HONNIN" && item.mv_type !== "本人映像") return false;
+      if (filterSystem === "MINE" && item.added_by !== nickname) return false;
+      if (searchFilter.trim()) {
+        const q = searchFilter.toLowerCase();
+        const hay = `${item.song_name} ${item.artist_name} ${item.song_number} ${item.work_name} ${item.added_by}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [items, filterSystem, searchFilter, nickname]);
+
+  const copyText = (text: string) => {
+    if (!text) return;
+    navigator.clipboard.writeText(text);
+    onToast(`已複製：${text}`);
+  };
+
+  const toggleStatus = async (item: PlaylistItem) => {
+    const nextStatus =
+      item.status === "queued" ? "singing" : item.status === "singing" ? "sung" : "queued";
+    try {
+      await updatePlaylistItem(roomCode, item.id, { status: nextStatus });
+      await onRefresh();
+    } catch (err: any) {
+      onToast(err.message || "更新狀態失敗");
+    }
+  };
+
+  const saveWorkName = async (item: PlaylistItem) => {
+    try {
+      await updatePlaylistItem(roomCode, item.id, { work_name: workDraft });
+      setEditingWorkId(null);
+      await onRefresh();
+    } catch (err: any) {
+      onToast(err.message || "更新作品名失敗");
+    }
+  };
+
+  const handleDelete = async (item: PlaylistItem) => {
+    try {
+      await deletePlaylistItem(roomCode, item.id);
+      onToast(`已移除：${item.song_name}`);
+      await onRefresh();
+    } catch (err: any) {
+      onToast(err.message || "刪除失敗");
+    }
+  };
+
+  const handleUploadDrive = async (item: PlaylistItem) => {
+    if (!item.media_job_id) return;
+    setUploadingId(item.media_job_id);
+    try {
+      await retryUploadDrive(item.media_job_id);
+      onToast("已成功上傳至 Google Drive！");
+      await onRefresh();
+    } catch (err: any) {
+      onToast(err.message || "上傳 Google Drive 失敗");
+    } finally {
+      setUploadingId(null);
+    }
+  };
+
+  const statusBadge = (status: PlaylistItem["status"]) => {
+    if (status === "singing") {
+      return (
+        <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-fuchsia-500/20 text-fuchsia-300 border border-fuchsia-500/40 animate-pulse">
+          演唱中
+        </span>
+      );
+    }
+    if (status === "sung") {
+      return (
+        <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-slate-800 text-slate-400 border border-slate-700">
+          已唱過
+        </span>
+      );
+    }
+    return (
+      <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+        待唱
+      </span>
+    );
+  };
+
+  return (
+    <section className="bg-slate-900/75 border border-slate-800 rounded-2xl shadow-xl overflow-hidden">
+      {/* Toolbar */}
+      <div className="p-4 sm:p-5 border-b border-slate-800 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        <div>
+          <h2 className="text-base font-bold text-white flex items-center gap-2">
+            本次卡拉 OK 共編歌單
+            <span className="text-xs px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 font-normal">
+              共 {items.length} 首
+            </span>
+          </h2>
+          <p className="text-xs text-slate-400 mt-0.5">
+            點擊編號可直接複製輸入點歌機；每首歌皆可綁定 YouTube 影片下載轉成背景播放 MP4
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex rounded-xl bg-slate-950 p-1 border border-slate-800 text-xs">
+            {(
+              [
+                ["ALL", "全部"],
+                ["JOYSOUND", "JOYSOUND"],
+                ["DAM", "DAM"],
+                ["HONNIN", "本人映像"],
+                ["MINE", "我的點歌"],
+              ] as const
+            ).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setFilterSystem(key)}
+                className={`px-2.5 py-1 rounded-lg transition ${
+                  filterSystem === key
+                    ? "bg-slate-800 text-white font-semibold"
+                    : "text-slate-400 hover:text-slate-200"
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          <input
+            type="text"
+            value={searchFilter}
+            onChange={(e) => setSearchFilter(e.target.value)}
+            placeholder="篩選歌單..."
+            className="px-3 py-1.5 bg-slate-950 border border-slate-800 rounded-xl text-xs text-white placeholder-slate-500 focus:outline-none focus:border-fuchsia-500 w-36 sm:w-44"
+          />
+
+          <button
+            type="button"
+            onClick={onOpenSheetSyncModal}
+            className={`px-3 py-1.5 rounded-xl border text-xs font-semibold flex items-center gap-1.5 transition ${
+              sheetUrl
+                ? "bg-emerald-500/20 border-emerald-400/50 text-emerald-200 hover:bg-emerald-500/30"
+                : "bg-blue-600/20 border-blue-500/40 text-blue-200 hover:bg-blue-600/30"
+            }`}
+          >
+            <Cloud className="w-3.5 h-3.5" />
+            {sheetUrl ? "Google Sheet 同步中" : "連結 Google Sheet 儲存"}
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenImportModal}
+            className="px-3 py-1.5 rounded-xl bg-emerald-600/20 border border-emerald-500/40 hover:bg-emerald-600/30 text-xs text-emerald-200 font-semibold flex items-center gap-1.5 transition"
+          >
+            <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-400" />
+            匯入 Google Sheet / CSV
+          </button>
+
+          <a
+            href={`/api/rooms/${encodeURIComponent(roomCode)}/playlist/export.csv`}
+            className="px-3 py-1.5 rounded-xl border border-slate-700 hover:bg-slate-800 text-xs text-slate-200 flex items-center gap-1.5 transition"
+          >
+            <FileDown className="w-3.5 h-3.5 text-cyan-400" />
+            匯出 CSV
+          </a>
+        </div>
+      </div>
+
+      {/* Table */}
+      <div className="overflow-x-auto">
+        <table className="w-full text-left border-collapse">
+          <thead>
+            <tr className="border-b border-slate-800 bg-slate-950/60 text-[11px] uppercase tracking-wider text-slate-400">
+              <th className="py-3 px-4 w-10">#</th>
+              <th className="py-3 px-4">曲名 / 點歌人</th>
+              <th className="py-3 px-4">JOYSOUND / DAM 編號</th>
+              <th className="py-3 px-4">作品名 / 主題</th>
+              <th className="py-3 px-4">連結</th>
+              <th className="py-3 px-4">檔案下載 / Google Drive 背景</th>
+              <th className="py-3 px-4 text-right">操作</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-800/70 text-sm">
+            {filtered.length === 0 ? (
+              <tr>
+                <td colSpan={7} className="py-12 text-center text-slate-500 text-sm">
+                  目前歌單還沒有符合條件的歌曲，快從上方搜尋 JOYSOUND 或 DAM 加入吧！
+                </td>
+              </tr>
+            ) : (
+              filtered.map((item, idx) => (
+                <tr
+                  key={item.id}
+                  className={`hover:bg-slate-800/35 transition ${
+                    item.status === "sung" ? "opacity-60" : ""
+                  }`}
+                >
+                  <td className="py-3.5 px-4 text-xs text-slate-500 font-mono">{idx + 1}</td>
+
+                  {/* 曲名 */}
+                  <td className="py-3.5 px-4">
+                    <div className="font-semibold text-white">{item.song_name}</div>
+                    <div className="flex flex-wrap items-center gap-2 mt-1 text-xs text-slate-400">
+                      {item.artist_name && <span>{item.artist_name}</span>}
+                      <span className="px-1.5 py-0.5 rounded bg-slate-800 text-slate-300 text-[11px]">
+                        點歌：{item.added_by}
+                      </span>
+                      <button type="button" onClick={() => toggleStatus(item)} title="點擊切換狀態">
+                        {statusBadge(item.status)}
+                      </button>
+                    </div>
+                  </td>
+
+                  {/* 編號與本人映像 / 支援機種 */}
+                  <td className="py-3.5 px-4">
+                    <div className="flex flex-wrap items-center gap-1.5 whitespace-nowrap">
+                      <span
+                        className={`px-2 py-0.5 rounded text-[11px] font-bold ${
+                          item.system === "JOYSOUND"
+                            ? "bg-rose-500/20 text-rose-300 border border-rose-500/30"
+                            : item.system === "DAM"
+                            ? "bg-sky-500/20 text-sky-300 border border-sky-500/30"
+                            : "bg-slate-700 text-slate-300"
+                        }`}
+                      >
+                        {item.system}
+                      </span>
+                      {item.song_number ? (
+                        <button
+                          type="button"
+                          onClick={() => copyText(item.song_number)}
+                          className="inline-flex items-center gap-1 font-mono font-semibold text-cyan-300 hover:text-cyan-200 bg-cyan-500/10 px-2 py-0.5 rounded-lg border border-cyan-500/20"
+                          title="複製點歌編號"
+                        >
+                          {item.song_number}
+                          <Copy className="w-3 h-3" />
+                        </button>
+                      ) : (
+                        <span className="text-xs text-slate-500">—</span>
+                      )}
+                      {item.mv_type && (
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                            item.mv_type === "本人映像"
+                              ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/40"
+                              : item.mv_type === "アニメ映像"
+                              ? "bg-amber-500/20 text-amber-300 border-amber-500/40"
+                              : "bg-purple-500/20 text-purple-300 border-purple-500/40"
+                          }`}
+                        >
+                          {item.mv_type}
+                        </span>
+                      )}
+                    </div>
+                    {item.compatible_models && (
+                      <div className="flex flex-wrap gap-1 mt-1.5 max-w-[260px]">
+                        {item.compatible_models.split(" / ").map((m) => (
+                          <span
+                            key={m}
+                            className="px-1.5 py-0.5 rounded bg-slate-950 border border-slate-800 text-[10px] text-slate-300"
+                          >
+                            {m}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </td>
+
+                  {/* 作品名 */}
+                  <td className="py-3.5 px-4 max-w-xs">
+                    {editingWorkId === item.id ? (
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="text"
+                          value={workDraft}
+                          onChange={(e) => setWorkDraft(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") saveWorkName(item);
+                            if (e.key === "Escape") setEditingWorkId(null);
+                          }}
+                          autoFocus
+                          className="w-full px-2 py-1 bg-slate-950 border border-cyan-500 rounded text-xs text-white"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => saveWorkName(item)}
+                          className="text-xs px-2 py-1 rounded bg-cyan-600 text-white"
+                        >
+                          存
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="group flex items-center gap-1.5">
+                        <span className="text-xs text-amber-200/90 line-clamp-2">
+                          {item.work_name || <span className="text-slate-600">未標註作品</span>}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingWorkId(item.id);
+                            setWorkDraft(item.work_name || "");
+                          }}
+                          className="opacity-0 group-hover:opacity-100 text-slate-500 hover:text-white transition"
+                          title="編輯作品名 / 主題"
+                        >
+                          <Edit3 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    )}
+                  </td>
+
+                  {/* 連結 */}
+                  <td className="py-3.5 px-4 whitespace-nowrap">
+                    <div className="flex flex-col gap-1 text-xs">
+                      {item.song_url ? (
+                        <a
+                          href={item.song_url}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1 text-fuchsia-300 hover:text-fuchsia-200"
+                        >
+                          官網曲目
+                          <ExternalLink className="w-3 h-3" />
+                        </a>
+                      ) : (
+                        <span className="text-slate-600">—</span>
+                      )}
+                      {item.youtube_url && (
+                        <a
+                          href={item.youtube_url}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1 text-rose-400 hover:text-rose-300"
+                        >
+                          <Youtube className="w-3 h-3" />
+                          YouTube 原片
+                        </a>
+                      )}
+                    </div>
+                  </td>
+
+                  {/* 檔案下載 */}
+                  <td className="py-3.5 px-4">
+                    {!item.media_job_id ? (
+                      <button
+                        type="button"
+                        onClick={() => onOpenYoutubeForSong(item)}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-200 border border-slate-700 transition"
+                      >
+                        <Video className="w-3.5 h-3.5 text-rose-400" />
+                        貼 YouTube 轉背景
+                      </button>
+                    ) : item.media_status === "completed" ? (
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {item.download_url && (
+                          <a
+                            href={item.download_url}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold transition"
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                            下載 MP4
+                          </a>
+                        )}
+                        {item.media_gdrive_link ? (
+                          <a
+                            href={item.media_gdrive_link}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-600/20 border border-blue-500/40 text-blue-300 hover:bg-blue-600/30 text-xs font-semibold transition"
+                          >
+                            <Cloud className="w-3.5 h-3.5" />
+                            Google Drive
+                          </a>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={uploadingId === item.media_job_id}
+                            onClick={() => handleUploadDrive(item)}
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-slate-700 text-xs text-slate-300 hover:bg-slate-800"
+                            title="上傳到 Google Drive"
+                          >
+                            {uploadingId === item.media_job_id ? (
+                              <Loader2 className="w-3 h-3 animate-spin" />
+                            ) : (
+                              <Cloud className="w-3 h-3" />
+                            )}
+                            存至 Drive
+                          </button>
+                        )}
+                        {item.media_local_drive_path && (
+                          <span className="inline-flex items-center gap-1 text-[11px] text-emerald-300">
+                            <CheckCircle2 className="w-3 h-3" />
+                            已同步本機 Drive
+                          </span>
+                        )}
+                      </div>
+                    ) : item.media_status === "failed" ? (
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs text-rose-400">下載失敗</span>
+                        <button
+                          type="button"
+                          onClick={() => onOpenYoutubeForSong(item)}
+                          className="text-xs underline text-slate-300 hover:text-white"
+                        >
+                          重試
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="w-44">
+                        <div className="flex items-center justify-between text-[11px] text-cyan-300 mb-1">
+                          <span className="truncate">{item.media_message || "處理中..."}</span>
+                          <span>{item.media_progress ?? 0}%</span>
+                        </div>
+                        <div className="h-1.5 bg-slate-800 rounded-full overflow-hidden">
+                          <div
+                            className="h-full bg-gradient-to-r from-fuchsia-500 to-cyan-400 transition-all duration-300"
+                            style={{ width: `${item.media_progress ?? 10}%` }}
+                          />
+                        </div>
+                      </div>
+                    )}
+                  </td>
+
+                  {/* 操作 */}
+                  <td className="py-3.5 px-4 text-right whitespace-nowrap">
+                    <button
+                      type="button"
+                      onClick={() => handleDelete(item)}
+                      className="p-1.5 rounded-lg text-slate-500 hover:text-rose-400 hover:bg-rose-500/10 transition"
+                      title="從歌單移除"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </td>
+                </tr>
+              ))
+            )}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+};
