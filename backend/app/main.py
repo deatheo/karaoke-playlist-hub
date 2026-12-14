@@ -36,12 +36,15 @@ from .gdrive import (
     upload_file_to_gdrive,
 )
 from .karaoke_search import (
+    fetch_dam_song_detail,
+    fetch_joysound_song_detail,
     fetch_joysound_title_songs,
     parse_karaoke_url,
     search_dam,
     search_joysound,
 )
 from .media_worker import create_media_job
+from .rankings import CHART_CATEGORIES, get_rankings
 from .sheet_import import build_import_items, fetch_google_sheet, parse_delimited_text
 from .sheet_sync import (
     create_linked_spreadsheet,
@@ -123,6 +126,12 @@ class UpdatePlaylistItemReq(BaseModel):
 
 class ParseUrlReq(BaseModel):
     url: str = Field(..., min_length=5, max_length=600)
+
+
+class ResolveRankingSongReq(BaseModel):
+    system: Literal["JOYSOUND", "DAM"]
+    navi_group_id: str = ""
+    song_number: str = ""
 
 
 class CreateMediaJobReq(BaseModel):
@@ -407,6 +416,35 @@ async def parse_song_url(req: ParseUrlReq) -> dict[str, Any]:
             detail="無法解析此網址，請貼上 JOYSOUND 歌曲頁或 DAM 歌曲頁連結，或改用手動新增",
         )
     return {"song": parsed}
+
+
+# ---------- Rankings / Top 100 Charts Endpoints ----------
+
+
+@app.get("/api/rankings/categories")
+def ranking_categories() -> dict[str, Any]:
+    return {"categories": CHART_CATEGORIES}
+
+
+@app.get("/api/rankings")
+async def get_karaoke_rankings(
+    category: str = Query("overall"),
+    source: Literal["combined", "joysound", "dam"] = "combined",
+) -> dict[str, Any]:
+    return await get_rankings(category=category, source=source)
+
+
+@app.post("/api/rankings/resolve")
+async def resolve_ranking_song(req: ResolveRankingSongReq) -> dict[str, Any]:
+    if req.system == "JOYSOUND" and req.navi_group_id.strip():
+        detail = await fetch_joysound_song_detail(req.navi_group_id.strip())
+        if detail:
+            return {"song": detail}
+    if req.system == "DAM" and req.song_number.strip():
+        detail = await fetch_dam_song_detail(req.song_number.strip())
+        if detail:
+            return {"song": detail}
+    raise HTTPException(status_code=404, detail="找不到該曲目的詳細編號資訊")
 
 
 # ---------- Playlist Endpoints ----------

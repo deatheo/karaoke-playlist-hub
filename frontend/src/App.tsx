@@ -2,10 +2,12 @@ import { useCallback, useEffect, useState } from "react";
 import {
   Cloud,
   Copy,
+  ListMusic,
   LogOut,
   Mic2,
   RefreshCw,
   Share2,
+  Trophy,
   Youtube,
 } from "lucide-react";
 import {
@@ -19,6 +21,7 @@ import {
 import { CloudSettingsModal } from "./components/CloudSettingsModal";
 import { KtvRemoteModal } from "./components/KtvRemoteModal";
 import { PlaylistTable } from "./components/PlaylistTable";
+import { RankingsView } from "./components/RankingsView";
 import { RoomAuthScreen } from "./components/RoomAuthScreen";
 import { SearchPanel } from "./components/SearchPanel";
 import { SheetImportModal } from "./components/SheetImportModal";
@@ -48,6 +51,7 @@ export default function App() {
   const [importModalOpen, setImportModalOpen] = useState(false);
   const [sheetSyncModalOpen, setSheetSyncModalOpen] = useState(false);
   const [ktvRemoteItem, setKtvRemoteItem] = useState<PlaylistItem | null>(null);
+  const [activeTab, setActiveTab] = useState<"playlist" | "rankings">("playlist");
   const [toast, setToast] = useState<string>("");
 
   const showToast = useCallback((msg: string) => {
@@ -287,29 +291,67 @@ export default function App() {
 
       {/* Main Content */}
       <main className="max-w-7xl mx-auto px-4 sm:px-6 pt-6 space-y-6">
-        <SearchPanel
-          playlistItems={playlistItems}
-          onAddSong={handleAddSong}
-          onToggleSung={handleToggleSung}
-          onToggleOrdered={handleToggleOrdered}
-          onToast={showToast}
-        />
+        {/* Page View Switcher */}
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setActiveTab("playlist")}
+            className={`px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold border flex items-center gap-2 transition ${
+              activeTab === "playlist"
+                ? "bg-fuchsia-600/25 border-fuchsia-400 text-white shadow-lg shadow-fuchsia-600/10"
+                : "bg-slate-900/70 border-slate-800 text-slate-400 hover:text-white"
+            }`}
+          >
+            <ListMusic className="w-4 h-4 text-fuchsia-400" />
+            搜歌與共編歌單 ({playlistItems.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab("rankings")}
+            className={`px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold border flex items-center gap-2 transition ${
+              activeTab === "rankings"
+                ? "bg-amber-500/20 border-amber-400 text-white shadow-lg shadow-amber-500/10"
+                : "bg-slate-900/70 border-slate-800 text-slate-400 hover:text-white"
+            }`}
+          >
+            <Trophy className="w-4 h-4 text-amber-400" />
+            熱度榜單 Top 100 參考
+          </button>
+        </div>
 
-        <PlaylistTable
-          roomCode={room.code}
-          sheetUrl={room.sheet_url}
-          nickname={nickname}
-          items={playlistItems}
-          onRefresh={refreshData}
-          onOpenYoutubeForSong={(item) => {
-            setYtTargetSong(item);
-            setYtModalOpen(true);
-          }}
-          onOpenImportModal={() => setImportModalOpen(true)}
-          onOpenSheetSyncModal={() => setSheetSyncModalOpen(true)}
-          onOpenKtvRemote={(item) => setKtvRemoteItem(item)}
-          onToast={showToast}
-        />
+        {activeTab === "rankings" ? (
+          <RankingsView
+            playlistItems={playlistItems}
+            onAddSong={handleAddSong}
+            onToast={showToast}
+          />
+        ) : (
+          <>
+            <SearchPanel
+              playlistItems={playlistItems}
+              onAddSong={handleAddSong}
+              onToggleSung={handleToggleSung}
+              onToggleOrdered={handleToggleOrdered}
+              onToast={showToast}
+            />
+
+            <PlaylistTable
+              roomCode={room.code}
+              sheetUrl={room.sheet_url}
+              nickname={nickname}
+              items={playlistItems}
+              onRefresh={refreshData}
+              onOpenYoutubeForSong={(item) => {
+                setYtTargetSong(item);
+                setYtModalOpen(true);
+              }}
+              onOpenImportModal={() => setImportModalOpen(true)}
+              onOpenSheetSyncModal={() => setSheetSyncModalOpen(true)}
+              onOpenKtvRemote={(item) => setKtvRemoteItem(item)}
+              onToast={showToast}
+            />
+          </>
+        )}
       </main>
 
       {/* Modals */}

@@ -121,3 +121,33 @@ export interface SheetPreviewResult {
   active_sheet?: string;
   source?: string;
 }
+
+export interface RankingCategory {
+  id: string;
+  label: string;
+  description: string;
+  js_path: string;
+  dam_path: string;
+  dam_section: string;
+}
+
+export interface RankingSideItem {
+  rank: number;
+  system: "JOYSOUND" | "DAM";
+  navi_group_id?: string;
+  song_number: string;
+  song_name: string;
+  artist_name: string;
+  song_url: string;
+}
+
+export interface RankingEntry {
+  combined_rank: number;
+  key: string;
+  song_name: string;
+  artist_name: string;
+  joysound: RankingSideItem | null;
+  dam: RankingSideItem | null;
+  both_systems: boolean;
+  score: number;
+}

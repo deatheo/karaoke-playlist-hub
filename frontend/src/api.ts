@@ -3,6 +3,8 @@ import type {
   KaraokeSystem,
   MediaJob,
   PlaylistItem,
+  RankingCategory,
+  RankingEntry,
   Room,
   SearchSong,
   SheetPreviewResult,
@@ -297,5 +299,28 @@ export async function pullRoomFromGoogleSheet(
 export async function unlinkRoomGoogleSheet(roomCode: string): Promise<{ room: Room }> {
   return request(`/api/rooms/${encodeURIComponent(roomCode)}/sheet-sync`, {
     method: "DELETE",
+  });
+}
+
+export async function getRankingCategories(): Promise<{ categories: RankingCategory[] }> {
+  return request("/api/rankings/categories");
+}
+
+export async function getRankings(
+  category: string,
+  source: "combined" | "joysound" | "dam"
+): Promise<{ category: RankingCategory; source: string; entries: RankingEntry[] }> {
+  const usp = new URLSearchParams({ category, source });
+  return request(`/api/rankings?${usp.toString()}`);
+}
+
+export async function resolveRankingSong(payload: {
+  system: "JOYSOUND" | "DAM";
+  navi_group_id?: string;
+  song_number?: string;
+}): Promise<{ song: SearchSong }> {
+  return request("/api/rankings/resolve", {
+    method: "POST",
+    body: JSON.stringify(payload),
   });
 }
