@@ -10,6 +10,7 @@ import {
   FileSpreadsheet,
   Link2,
   Loader2,
+  Smartphone,
   Trash2,
   Video,
   Youtube,
@@ -26,6 +27,7 @@ interface Props {
   onOpenYoutubeForSong: (item: PlaylistItem) => void;
   onOpenImportModal: () => void;
   onOpenSheetSyncModal: () => void;
+  onOpenKtvRemote: (item: PlaylistItem) => void;
   onToast: (msg: string) => void;
 }
 
@@ -38,6 +40,7 @@ export const PlaylistTable: React.FC<Props> = ({
   onOpenYoutubeForSong,
   onOpenImportModal,
   onOpenSheetSyncModal,
+  onOpenKtvRemote,
   onToast,
 }) => {
   const [filterSystem, setFilterSystem] = useState<"ALL" | "JOYSOUND" | "DAM" | "HONNIN" | "MINE">("ALL");
@@ -77,6 +80,17 @@ export const PlaylistTable: React.FC<Props> = ({
     try {
       await updatePlaylistItem(roomCode, item.id, { status: nextStatus });
       await onRefresh();
+    } catch (err: any) {
+      onToast(err.message || "更新狀態失敗");
+    }
+  };
+
+  const quickConfirmSung = async (item: PlaylistItem) => {
+    const nextStatus = item.status === "sung" ? "queued" : "sung";
+    try {
+      await updatePlaylistItem(roomCode, item.id, { status: nextStatus });
+      await onRefresh();
+      onToast(nextStatus === "sung" ? `✓ 已確認唱過：${item.song_name}` : `已設回待唱：${item.song_name}`);
     } catch (err: any) {
       onToast(err.message || "更新狀態失敗");
     }
@@ -573,14 +587,40 @@ export const PlaylistTable: React.FC<Props> = ({
 
                   {/* 操作 */}
                   <td className="py-3.5 px-4 text-right whitespace-nowrap">
-                    <button
-                      type="button"
-                      onClick={() => handleDelete(item)}
-                      className="p-1.5 rounded-lg text-slate-500 hover:text-rose-400 hover:bg-rose-500/10 transition"
-                      title="從歌單移除"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
+                    <div className="inline-flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => quickConfirmSung(item)}
+                        className={`px-2.5 py-1 rounded-lg text-xs font-semibold border inline-flex items-center gap-1 transition ${
+                          item.status === "sung"
+                            ? "bg-emerald-600/25 border-emerald-500/40 text-emerald-300 hover:bg-slate-800"
+                            : "bg-slate-800 hover:bg-emerald-600 border-slate-700 hover:border-emerald-500 text-slate-200 hover:text-white"
+                        }`}
+                        title={item.status === "sung" ? "點此設回待唱" : "確認我們已經點唱這首歌"}
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        {item.status === "sung" ? "已確認" : "確認已唱"}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => onOpenKtvRemote(item)}
+                        className="px-2.5 py-1 rounded-lg bg-fuchsia-600/20 hover:bg-fuchsia-600/35 border border-fuchsia-500/40 text-fuchsia-200 text-xs font-semibold inline-flex items-center gap-1 transition"
+                        title="開啟包廂現場點歌放大編號與 JOYSOUND App 連動助手"
+                      >
+                        <Smartphone className="w-3.5 h-3.5" />
+                        現場點歌
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => handleDelete(item)}
+                        className="p-1.5 rounded-lg text-slate-500 hover:text-rose-400 hover:bg-rose-500/10 transition"
+                        title="從歌單移除"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
                   </td>
                 </tr>
               ))

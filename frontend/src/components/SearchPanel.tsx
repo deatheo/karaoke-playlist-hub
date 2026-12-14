@@ -15,9 +15,10 @@ import {
   Video,
 } from "lucide-react";
 import { getJoysoundWorkSongs, parseKaraokeUrl, searchKaraoke } from "../api";
-import type { KaraokeSystem, SearchSong, SongVariant, WorkItem } from "../types";
+import type { KaraokeSystem, PlaylistItem, SearchSong, SongVariant, WorkItem } from "../types";
 
 interface Props {
+  playlistItems: PlaylistItem[];
   onAddSong: (song: {
     system: KaraokeSystem;
     song_name: string;
@@ -29,10 +30,16 @@ interface Props {
     compatible_models?: string;
     youtube_url?: string;
   }) => Promise<void>;
+  onToggleSung: (item: PlaylistItem) => Promise<void>;
   onToast: (msg: string) => void;
 }
 
-export const SearchPanel: React.FC<Props> = ({ onAddSong, onToast }) => {
+export const SearchPanel: React.FC<Props> = ({
+  playlistItems,
+  onAddSong,
+  onToggleSung,
+  onToast,
+}) => {
   const [query, setQuery] = useState("");
   const [system, setSystem] = useState<"all" | "joysound" | "dam">("all");
   const [searchType, setSearchType] = useState<"all" | "song" | "work" | "artist">("all");
@@ -417,11 +424,26 @@ export const SearchPanel: React.FC<Props> = ({ onAddSong, onToast }) => {
               {songs.map((s) => {
                 const isAdded = addedIds.has(s.id);
                 const eff = getEffectiveSong(s);
+                const existingItem = playlistItems.find(
+                  (it) =>
+                    it.system === s.system &&
+                    ((eff.songNumber && it.song_number === eff.songNumber) ||
+                      it.song_name.trim().toLowerCase() === s.song_name.trim().toLowerCase())
+                );
+                const existingStatusText = existingItem
+                  ? existingItem.status === "sung"
+                    ? "已唱過 ✓"
+                    : existingItem.status === "singing"
+                    ? "演唱中"
+                    : "待唱"
+                  : "";
                 return (
                   <div
                     key={s.id}
                     className={`flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-3 rounded-xl bg-slate-950/80 border transition ${
-                      eff.hasHonnin
+                      existingItem
+                        ? "border-cyan-500/45 hover:border-cyan-400"
+                        : eff.hasHonnin
                         ? "border-emerald-500/35 hover:border-emerald-400/60"
                         : "border-slate-800/90 hover:border-slate-700"
                     }`}
@@ -449,6 +471,12 @@ export const SearchPanel: React.FC<Props> = ({ onAddSong, onToast }) => {
                           >
                             <Video className="w-3 h-3" />
                             {eff.mvType}
+                          </span>
+                        )}
+                        {existingItem && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-cyan-500/20 text-cyan-200 border border-cyan-500/40">
+                            <Check className="w-3 h-3" />
+                            已點過（{existingItem.added_by} · {existingStatusText}）
                           </span>
                         )}
                         <span className="font-semibold text-white text-sm truncate">
@@ -536,24 +564,37 @@ export const SearchPanel: React.FC<Props> = ({ onAddSong, onToast }) => {
                           <ExternalLink className="w-3.5 h-3.5" />
                         </a>
                       )}
+                      {existingItem && (
+                        <button
+                          type="button"
+                          onClick={() => onToggleSung(existingItem)}
+                          className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 border transition ${
+                            existingItem.status === "sung"
+                              ? "bg-emerald-600/25 border-emerald-400/50 text-emerald-200 hover:bg-emerald-600/35"
+                              : "bg-cyan-600/25 border-cyan-400/50 text-cyan-200 hover:bg-emerald-600 hover:border-emerald-400 hover:text-white"
+                          }`}
+                          title={existingItem.status === "sung" ? "點此設回待唱" : "點此確認我們已點唱這首"}
+                        >
+                          <Check className="w-3.5 h-3.5" />
+                          {existingItem.status === "sung" ? "已確認唱過" : "確認已唱"}
+                        </button>
+                      )}
                       <button
                         type="button"
                         disabled={addingId === s.id}
                         onClick={() => handleAdd(s)}
                         className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition ${
-                          isAdded
-                            ? "bg-emerald-500/20 border border-emerald-500/40 text-emerald-300"
+                          existingItem || isAdded
+                            ? "bg-slate-800 hover:bg-fuchsia-600 border border-slate-700 text-slate-200 hover:text-white"
                             : "bg-fuchsia-600 hover:bg-fuchsia-500 text-white"
                         }`}
                       >
                         {addingId === s.id ? (
                           <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                        ) : isAdded ? (
-                          <Check className="w-3.5 h-3.5" />
                         ) : (
                           <Plus className="w-3.5 h-3.5" />
                         )}
-                        {isAdded ? "已加入" : "加入歌單"}
+                        {existingItem || isAdded ? "再加一次" : "加入歌單"}
                       </button>
                     </div>
                   </div>

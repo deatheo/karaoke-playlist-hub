@@ -14,8 +14,10 @@ import {
   getPlaylist,
   getRoomInfo,
   listMediaJobs,
+  updatePlaylistItem,
 } from "./api";
 import { CloudSettingsModal } from "./components/CloudSettingsModal";
+import { KtvRemoteModal } from "./components/KtvRemoteModal";
 import { PlaylistTable } from "./components/PlaylistTable";
 import { RoomAuthScreen } from "./components/RoomAuthScreen";
 import { SearchPanel } from "./components/SearchPanel";
@@ -45,6 +47,7 @@ export default function App() {
   const [cloudModalOpen, setCloudModalOpen] = useState(false);
   const [importModalOpen, setImportModalOpen] = useState(false);
   const [sheetSyncModalOpen, setSheetSyncModalOpen] = useState(false);
+  const [ktvRemoteItem, setKtvRemoteItem] = useState<PlaylistItem | null>(null);
   const [toast, setToast] = useState<string>("");
 
   const showToast = useCallback((msg: string) => {
@@ -159,6 +162,16 @@ export default function App() {
     await refreshData();
   };
 
+  const handleToggleSung = async (item: PlaylistItem) => {
+    if (!room) return;
+    const nextStatus = item.status === "sung" ? "queued" : "sung";
+    await updatePlaylistItem(room.code, item.id, { status: nextStatus });
+    await refreshData();
+    showToast(
+      nextStatus === "sung" ? `✓ 已確認唱過：${item.song_name}` : `已設回待唱：${item.song_name}`
+    );
+  };
+
   if (!room) {
     return (
       <RoomAuthScreen
@@ -264,7 +277,12 @@ export default function App() {
 
       {/* Main Content */}
       <main className="max-w-7xl mx-auto px-4 sm:px-6 pt-6 space-y-6">
-        <SearchPanel onAddSong={handleAddSong} onToast={showToast} />
+        <SearchPanel
+          playlistItems={playlistItems}
+          onAddSong={handleAddSong}
+          onToggleSung={handleToggleSung}
+          onToast={showToast}
+        />
 
         <PlaylistTable
           roomCode={room.code}
@@ -278,6 +296,7 @@ export default function App() {
           }}
           onOpenImportModal={() => setImportModalOpen(true)}
           onOpenSheetSyncModal={() => setSheetSyncModalOpen(true)}
+          onOpenKtvRemote={(item) => setKtvRemoteItem(item)}
           onToast={showToast}
         />
       </main>
@@ -330,6 +349,14 @@ export default function App() {
           setSheetSyncModalOpen(false);
           setCloudModalOpen(true);
         }}
+        onToast={showToast}
+      />
+
+      <KtvRemoteModal
+        item={ktvRemoteItem}
+        roomCode={room.code}
+        onClose={() => setKtvRemoteItem(null)}
+        onUpdated={refreshData}
         onToast={showToast}
       />
 
