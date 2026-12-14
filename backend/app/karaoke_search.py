@@ -146,19 +146,15 @@ def _parse_joysound_title_cards(rsc_text: str) -> list[dict[str, Any]]:
 
 
 def _extract_joysound_detail_work(rsc_text: str) -> str:
-    """Extract tie-up / work / album names from a JOYSOUND song detail page."""
+    """Extract tie-up / work names strictly for this song (excluding artist's other songs)."""
+    # Only scan the song's own header/info section before tabListInfo / artist's other songs
+    tab_idx = rsc_text.find('"tabListInfo"')
+    head_section = rsc_text[:tab_idx] if tab_idx != -1 else rsc_text
+
     works: list[str] = []
     for m in re.finditer(
         r'\{"href":"/web/search/title/\d+"[^}]*"children":"([^"]+)"\}',
-        rsc_text,
-    ):
-        w = m.group(1).strip()
-        if w and w not in works:
-            works.append(w)
-
-    for m in re.finditer(
-        r'"relatedInfoList":\[\{"content":"([^"]+)","url":"/web/search/title/\d+"',
-        rsc_text,
+        head_section,
     ):
         w = m.group(1).strip()
         if w and w not in works:
