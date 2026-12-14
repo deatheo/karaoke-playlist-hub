@@ -10,6 +10,7 @@ import {
   Loader2,
   Music2,
   Plus,
+  Radio,
   Search,
   Sparkles,
   Video,
@@ -31,6 +32,7 @@ interface Props {
     youtube_url?: string;
   }) => Promise<void>;
   onToggleSung: (item: PlaylistItem) => Promise<void>;
+  onToggleOrdered: (item: PlaylistItem) => Promise<void>;
   onToast: (msg: string) => void;
 }
 
@@ -38,6 +40,7 @@ export const SearchPanel: React.FC<Props> = ({
   playlistItems,
   onAddSong,
   onToggleSung,
+  onToggleOrdered,
   onToast,
 }) => {
   const [query, setQuery] = useState("");
@@ -476,7 +479,8 @@ export const SearchPanel: React.FC<Props> = ({
                         {existingItem && (
                           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-cyan-500/20 text-cyan-200 border border-cyan-500/40">
                             <Check className="w-3 h-3" />
-                            已點過（{existingItem.added_by} · {existingStatusText}）
+                            已加入（{existingItem.added_by}
+                            {existingItem.is_ordered ? " · 已點播" : ""} · {existingStatusText}）
                           </span>
                         )}
                         <span className="font-semibold text-white text-sm truncate">
@@ -565,19 +569,35 @@ export const SearchPanel: React.FC<Props> = ({
                         </a>
                       )}
                       {existingItem && (
-                        <button
-                          type="button"
-                          onClick={() => onToggleSung(existingItem)}
-                          className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 border transition ${
-                            existingItem.status === "sung"
-                              ? "bg-emerald-600/25 border-emerald-400/50 text-emerald-200 hover:bg-emerald-600/35"
-                              : "bg-cyan-600/25 border-cyan-400/50 text-cyan-200 hover:bg-emerald-600 hover:border-emerald-400 hover:text-white"
-                          }`}
-                          title={existingItem.status === "sung" ? "點此設回待唱" : "點此確認我們已點唱這首"}
-                        >
-                          <Check className="w-3.5 h-3.5" />
-                          {existingItem.status === "sung" ? "已確認唱過" : "確認已唱"}
-                        </button>
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => onToggleOrdered(existingItem)}
+                            className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1 border transition ${
+                              existingItem.is_ordered
+                                ? "bg-amber-500/25 border-amber-400/60 text-amber-200 hover:bg-slate-800"
+                                : "bg-slate-800 border-slate-700 text-slate-200 hover:bg-amber-600/80 hover:border-amber-400"
+                            }`}
+                            title="標記是否已在點歌機點播"
+                          >
+                            <Radio className="w-3.5 h-3.5" />
+                            {existingItem.is_ordered ? "已點播" : "點播"}
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => onToggleSung(existingItem)}
+                            className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 border transition ${
+                              existingItem.status === "sung"
+                                ? "bg-emerald-600/25 border-emerald-400/50 text-emerald-200 hover:bg-emerald-600/35"
+                                : "bg-cyan-600/25 border-cyan-400/50 text-cyan-200 hover:bg-emerald-600 hover:border-emerald-400 hover:text-white"
+                            }`}
+                            title={existingItem.status === "sung" ? "點此設回待唱" : "點此確認我們已唱完這首"}
+                          >
+                            <Check className="w-3.5 h-3.5" />
+                            {existingItem.status === "sung" ? "已確認唱過" : "確認已唱"}
+                          </button>
+                        </>
                       )}
                       <button
                         type="button"

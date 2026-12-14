@@ -116,6 +116,7 @@ class UpdatePlaylistItemReq(BaseModel):
     mv_type: str | None = None
     compatible_models: str | None = None
     status: Literal["queued", "singing", "sung"] | None = None
+    is_ordered: int | None = None
     youtube_url: str | None = None
     notes: str | None = None
 
@@ -474,12 +475,16 @@ def update_playlist_item(
         "mv_type",
         "compatible_models",
         "status",
+        "is_ordered",
         "youtube_url",
         "notes",
     ):
         val = getattr(req, field)
         if val is not None:
-            updates[field] = val.strip() if isinstance(val, str) else val
+            if field == "is_ordered":
+                updates[field] = 1 if val else 0
+            else:
+                updates[field] = val.strip() if isinstance(val, str) else val
 
     if not updates:
         raise HTTPException(status_code=400, detail="沒有需要更新的欄位")
@@ -521,7 +526,7 @@ def export_playlist_csv(room_code: str) -> Response:
     # Add UTF-8 BOM for Excel friendliness
     buf.write("\ufeff")
     writer = csv.writer(buf)
-    writer.writerow(["曲名", "歌手", "系統", "編號", "映像類型", "支援機種", "作品名/主題", "點歌人", "連結", "YouTube背景連結", "Google Drive連結", "狀態"])
+    writer.writerow(["曲名", "歌手", "系統", "編號", "映像類型", "支援機種", "作品名/主題", "點歌人", "連結", "YouTube背景連結", "Google Drive連結", "狀態", "已點播"])
     for it in items:
         writer.writerow(
             [
@@ -537,6 +542,7 @@ def export_playlist_csv(room_code: str) -> Response:
                 it.get("youtube_url", ""),
                 it.get("media_gdrive_link", ""),
                 it.get("status", ""),
+                "已點播" if it.get("is_ordered") else "",
             ]
         )
     return Response(

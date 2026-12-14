@@ -144,6 +144,7 @@ _PG_STATEMENTS = [
         compatible_models TEXT NOT NULL DEFAULT '',
         added_by TEXT NOT NULL DEFAULT 'Guest',
         status TEXT NOT NULL DEFAULT 'queued' CHECK(status IN ('queued', 'singing', 'sung')),
+        is_ordered INTEGER NOT NULL DEFAULT 0,
         youtube_url TEXT NOT NULL DEFAULT '',
         media_job_id TEXT NOT NULL DEFAULT '',
         notes TEXT NOT NULL DEFAULT '',
@@ -186,6 +187,7 @@ _PG_STATEMENTS = [
     "ALTER TABLE rooms ADD COLUMN IF NOT EXISTS sheet_url TEXT NOT NULL DEFAULT ''",
     "ALTER TABLE playlist_items ADD COLUMN IF NOT EXISTS mv_type TEXT NOT NULL DEFAULT ''",
     "ALTER TABLE playlist_items ADD COLUMN IF NOT EXISTS compatible_models TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE playlist_items ADD COLUMN IF NOT EXISTS is_ordered INTEGER NOT NULL DEFAULT 0",
 ]
 
 
@@ -225,6 +227,7 @@ def init_db() -> None:
                 compatible_models TEXT NOT NULL DEFAULT '',
                 added_by TEXT NOT NULL DEFAULT 'Guest',
                 status TEXT NOT NULL DEFAULT 'queued' CHECK(status IN ('queued', 'singing', 'sung')),
+                is_ordered INTEGER NOT NULL DEFAULT 0,
                 youtube_url TEXT NOT NULL DEFAULT '',
                 media_job_id TEXT NOT NULL DEFAULT '',
                 notes TEXT NOT NULL DEFAULT '',
@@ -279,6 +282,8 @@ def init_db() -> None:
             conn.execute("ALTER TABLE playlist_items ADD COLUMN mv_type TEXT NOT NULL DEFAULT ''")
         if "compatible_models" not in cols:
             conn.execute("ALTER TABLE playlist_items ADD COLUMN compatible_models TEXT NOT NULL DEFAULT ''")
+        if "is_ordered" not in cols:
+            conn.execute("ALTER TABLE playlist_items ADD COLUMN is_ordered INTEGER NOT NULL DEFAULT 0")
 
 
 def generate_room_code() -> str:

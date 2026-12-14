@@ -172,6 +172,16 @@ export default function App() {
     );
   };
 
+  const handleToggleOrdered = async (item: PlaylistItem) => {
+    if (!room) return;
+    const nextOrdered = item.is_ordered ? 0 : 1;
+    await updatePlaylistItem(room.code, item.id, { is_ordered: nextOrdered });
+    await refreshData();
+    showToast(
+      nextOrdered ? `📺 已標記為「已點播」：${item.song_name}` : `已取消「已點播」標記：${item.song_name}`
+    );
+  };
+
   if (!room) {
     return (
       <RoomAuthScreen
@@ -281,6 +291,7 @@ export default function App() {
           playlistItems={playlistItems}
           onAddSong={handleAddSong}
           onToggleSung={handleToggleSung}
+          onToggleOrdered={handleToggleOrdered}
           onToast={showToast}
         />
 

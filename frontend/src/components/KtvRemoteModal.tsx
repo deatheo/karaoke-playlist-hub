@@ -6,6 +6,7 @@ import {
   ExternalLink,
   Info,
   Mic2,
+  Radio,
   RotateCcw,
   Smartphone,
   Video,
@@ -42,6 +43,17 @@ export const KtvRemoteModal: React.FC<Props> = ({
       }
     } catch (err: any) {
       onToast(err.message || "更新狀態失敗");
+    }
+  };
+
+  const toggleOrdered = async () => {
+    const nextOrdered = item.is_ordered ? 0 : 1;
+    try {
+      await updatePlaylistItem(roomCode, item.id, { is_ordered: nextOrdered });
+      await onUpdated();
+      onToast(nextOrdered ? `📺 已標記「已點播」：${item.song_name}` : `已取消「已點播」：${item.song_name}`);
+    } catch (err: any) {
+      onToast(err.message || "更新點播狀態失敗");
     }
   };
 
@@ -138,8 +150,20 @@ export const KtvRemoteModal: React.FC<Props> = ({
           </div>
 
           {/* Confirm Status Buttons */}
-          <div className="space-y-2">
-            <div className="text-xs font-semibold text-slate-300">確認點歌狀態（同步給全房間朋友）：</div>
+          <div className="space-y-2.5">
+            <div className="text-xs font-semibold text-slate-300">機台點播 & 演唱確認（同步給全房間朋友）：</div>
+            <button
+              type="button"
+              onClick={toggleOrdered}
+              className={`w-full py-2.5 px-3 rounded-xl text-xs font-semibold border flex items-center justify-center gap-2 transition ${
+                item.is_ordered
+                  ? "bg-amber-500/25 border-amber-400 text-amber-200"
+                  : "bg-slate-950 border-slate-700 text-slate-200 hover:border-amber-400/60"
+              }`}
+            >
+              <Radio className="w-4 h-4" />
+              {item.is_ordered ? "✓ 已點播（已送進點歌機排隊，點此取消）" : "標記為「已點播」（已輸入點歌機）"}
+            </button>
             <div className="grid grid-cols-3 gap-2">
               <button
                 type="button"

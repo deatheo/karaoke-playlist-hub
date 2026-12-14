@@ -57,6 +57,7 @@ export interface PlaylistItem {
   compatible_models: string;
   added_by: string;
   status: "queued" | "singing" | "sung";
+  is_ordered?: number;
   youtube_url: string;
   media_job_id: string;
   notes: string;

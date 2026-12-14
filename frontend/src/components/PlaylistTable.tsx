@@ -10,6 +10,7 @@ import {
   FileSpreadsheet,
   Link2,
   Loader2,
+  Radio,
   Smartphone,
   Trash2,
   Video,
@@ -43,7 +44,7 @@ export const PlaylistTable: React.FC<Props> = ({
   onOpenKtvRemote,
   onToast,
 }) => {
-  const [filterSystem, setFilterSystem] = useState<"ALL" | "JOYSOUND" | "DAM" | "HONNIN" | "MINE">("ALL");
+  const [filterSystem, setFilterSystem] = useState<"ALL" | "JOYSOUND" | "DAM" | "HONNIN" | "NOT_ORDERED" | "ORDERED" | "MINE">("ALL");
   const [searchFilter, setSearchFilter] = useState("");
   const [editingWorkId, setEditingWorkId] = useState<string | null>(null);
   const [workDraft, setWorkDraft] = useState("");
@@ -58,6 +59,8 @@ export const PlaylistTable: React.FC<Props> = ({
       if (filterSystem === "JOYSOUND" && item.system !== "JOYSOUND") return false;
       if (filterSystem === "DAM" && item.system !== "DAM") return false;
       if (filterSystem === "HONNIN" && item.mv_type !== "本人映像") return false;
+      if (filterSystem === "NOT_ORDERED" && item.is_ordered) return false;
+      if (filterSystem === "ORDERED" && !item.is_ordered) return false;
       if (filterSystem === "MINE" && item.added_by !== nickname) return false;
       if (searchFilter.trim()) {
         const q = searchFilter.toLowerCase();
@@ -93,6 +96,17 @@ export const PlaylistTable: React.FC<Props> = ({
       onToast(nextStatus === "sung" ? `✓ 已確認唱過：${item.song_name}` : `已設回待唱：${item.song_name}`);
     } catch (err: any) {
       onToast(err.message || "更新狀態失敗");
+    }
+  };
+
+  const quickToggleOrdered = async (item: PlaylistItem) => {
+    const nextOrdered = item.is_ordered ? 0 : 1;
+    try {
+      await updatePlaylistItem(roomCode, item.id, { is_ordered: nextOrdered });
+      await onRefresh();
+      onToast(nextOrdered ? `📺 已點播：${item.song_name}` : `已取消點播標記：${item.song_name}`);
+    } catch (err: any) {
+      onToast(err.message || "更新點播狀態失敗");
     }
   };
 
@@ -198,6 +212,8 @@ export const PlaylistTable: React.FC<Props> = ({
                 ["JOYSOUND", "JOYSOUND"],
                 ["DAM", "DAM"],
                 ["HONNIN", "本人映像"],
+                ["NOT_ORDERED", "未點播"],
+                ["ORDERED", "已點播"],
                 ["MINE", "我的點歌"],
               ] as const
             ).map(([key, label]) => (
@@ -298,6 +314,12 @@ export const PlaylistTable: React.FC<Props> = ({
                       <button type="button" onClick={() => toggleStatus(item)} title="點擊切換狀態">
                         {statusBadge(item.status)}
                       </button>
+                      {Boolean(item.is_ordered) && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-500/20 text-amber-300 border border-amber-500/40">
+                          <Radio className="w-3 h-3" />
+                          已點播
+                        </span>
+                      )}
                     </div>
                   </td>
 
@@ -590,13 +612,27 @@ export const PlaylistTable: React.FC<Props> = ({
                     <div className="inline-flex items-center gap-1.5">
                       <button
                         type="button"
+                        onClick={() => quickToggleOrdered(item)}
+                        className={`px-2.5 py-1 rounded-lg text-xs font-semibold border inline-flex items-center gap-1 transition ${
+                          item.is_ordered
+                            ? "bg-amber-500/25 border-amber-400/60 text-amber-200 hover:bg-slate-800"
+                            : "bg-slate-800 hover:bg-amber-600/80 border-slate-700 hover:border-amber-400 text-slate-200 hover:text-white"
+                        }`}
+                        title={item.is_ordered ? "點此取消已點播標記" : "標記已在點歌機點播排隊"}
+                      >
+                        <Radio className="w-3.5 h-3.5" />
+                        {item.is_ordered ? "已點播" : "點播"}
+                      </button>
+
+                      <button
+                        type="button"
                         onClick={() => quickConfirmSung(item)}
                         className={`px-2.5 py-1 rounded-lg text-xs font-semibold border inline-flex items-center gap-1 transition ${
                           item.status === "sung"
                             ? "bg-emerald-600/25 border-emerald-500/40 text-emerald-300 hover:bg-slate-800"
                             : "bg-slate-800 hover:bg-emerald-600 border-slate-700 hover:border-emerald-500 text-slate-200 hover:text-white"
                         }`}
-                        title={item.status === "sung" ? "點此設回待唱" : "確認我們已經點唱這首歌"}
+                        title={item.status === "sung" ? "點此設回待唱" : "確認我們已經唱完這首歌"}
                       >
                         <CheckCircle2 className="w-3.5 h-3.5" />
                         {item.status === "sung" ? "已確認" : "確認已唱"}

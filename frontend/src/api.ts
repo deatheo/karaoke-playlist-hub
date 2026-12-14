@@ -129,6 +129,7 @@ export async function updatePlaylistItem(
     mv_type: string;
     compatible_models: string;
     status: "queued" | "singing" | "sung";
+    is_ordered: number;
     youtube_url: string;
     notes: string;
   }>

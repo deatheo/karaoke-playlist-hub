@@ -62,6 +62,16 @@ def test_room_and_playlist_flow() -> None:
         assert items[0]["song_number"] == "495346"
         assert items[0]["mv_type"] == "本人映像"
         assert "JOYSOUND X1" in items[0]["compatible_models"]
+        assert items[0]["is_ordered"] == 0
+
+        # 5b. Mark is_ordered separately from status='sung'
+        patch_ord = client.patch(
+            f"/api/rooms/{room_code}/playlist/{item_id}",
+            json={"is_ordered": 1},
+        )
+        assert patch_ord.status_code == 200
+        assert patch_ord.json()["item"]["is_ordered"] == 1
+        assert patch_ord.json()["item"]["status"] == "queued"
 
         # 6. Export CSV
         csv_res = client.get(f"/api/rooms/{room_code}/playlist/export.csv")
@@ -69,6 +79,7 @@ def test_room_and_playlist_flow() -> None:
         assert "残響散歌" in csv_res.text
         assert "本人映像" in csv_res.text
         assert "JOYSOUND X1" in csv_res.text
+        assert "已點播" in csv_res.text
 
         # 7. Delete song
         del_res = client.delete(f"/api/rooms/{room_code}/playlist/{item_id}")

@@ -21,6 +21,7 @@ SHEET_HEADERS = [
     "YouTube背景連結",
     "Google Drive連結",
     "狀態",
+    "已點播",
 ]
 
 
@@ -48,6 +49,7 @@ def playlist_items_to_sheet_rows(items: list[dict[str, Any]]) -> list[list[str]]
                 str(it.get("youtube_url") or ""),
                 str(it.get("media_gdrive_link") or ""),
                 str(it.get("status") or "queued"),
+                "已點播" if it.get("is_ordered") else "",
             ]
         )
     return rows
@@ -123,7 +125,7 @@ async def sync_playlist_to_sheet(
 ) -> int:
     token = _require_token()
     tab = sheet_tab.strip() or "KTV歌單"
-    encoded_range = quote(f"'{tab}'!A1:L", safe="")
+    encoded_range = quote(f"'{tab}'!A1:M", safe="")
     rows = playlist_items_to_sheet_rows(items)
 
     headers = {
