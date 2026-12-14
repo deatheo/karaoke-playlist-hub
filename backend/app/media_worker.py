@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 import yt_dlp
+from yt_dlp.utils import download_range_func
 
 from .db import DATA_DIR, DOWNLOADS_DIR, get_conn, get_setting, row_to_dict, utc_now
 from .gdrive import get_saved_credentials, upload_file_to_gdrive
@@ -65,6 +66,80 @@ def _update_job(job_id: str, **fields: Any) -> None:
         conn.execute(f"UPDATE media_jobs SET {cols} WHERE id = ?", vals)
 
 
+def parse_time_to_seconds(val: str) -> float | None:
+    """Parse 'MM:SS', 'HH:MM:SS', or numeric seconds string into float seconds."""
+    s = (val or "").strip()
+    if not s:
+        return None
+    if re.fullmatch(r"\d+(?:\.\d+)?", s):
+        return float(s)
+    parts = s.split(":")
+    if len(parts) not in (2, 3):
+        raise ValueError(f"時間格式錯誤：「{val}」，請使用 分:秒（例如 14:30）或秒數")
+    try:
+        nums = [float(p) for p in parts]
+    except ValueError as exc:
+        raise ValueError(f"時間格式錯誤：「{val}」，請使用 分:秒（例如 14:30）") from exc
+    if len(nums) == 2:
+        return nums[0] * 60 + nums[1]
+    return nums[0] * 3600 + nums[1] * 60 + nums[2]
+
+
+def format_seconds_label(sec: float | int | None) -> str:
+    if sec is None:
+        return ""
+    total = int(round(float(sec)))
+    h, rem = divmod(total, 3600)
+    m, s = divmod(rem, 60)
+    if h > 0:
+        return f"{h}:{m:02d}:{s:02d}"
+    return f"{m}:{s:02d}"
+
+
+def inspect_youtube_video(youtube_url: str) -> dict[str, Any]:
+    """Fetch title, duration, and chapters without downloading the video."""
+    opts: dict[str, Any] = {"quiet": True, "no_warnings": True, "noplaylist": True}
+    js_runtimes: dict[str, dict[str, Any]] = {}
+    if shutil.which("deno"):
+        js_runtimes["deno"] = {}
+    if shutil.which("node"):
+        js_runtimes["node"] = {}
+    if js_runtimes:
+        opts["js_runtimes"] = js_runtimes
+    cookiefile = resolve_youtube_cookiefile()
+    if cookiefile:
+        opts["cookiefile"] = str(cookiefile)
+
+    try:
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            info = ydl.extract_info(youtube_url.strip(), download=False)
+    except Exception as exc:
+        err_str = str(exc)
+        if "not a bot" in err_str.lower() or "sign in to confirm" in err_str.lower():
+            raise RuntimeError("YouTube 要求登入驗證，請先於「雲端/分享設定」貼上 YouTube cookies.txt") from exc
+        raise RuntimeError(f"無法讀取影片資訊：{err_str[:220]}") from exc
+
+    chapters = []
+    for ch in info.get("chapters") or []:
+        st = ch.get("start_time")
+        et = ch.get("end_time")
+        chapters.append(
+            {
+                "title": str(ch.get("title") or "章節"),
+                "start_time": st,
+                "end_time": et,
+                "start_label": format_seconds_label(st),
+                "end_label": format_seconds_label(et),
+            }
+        )
+    return {
+        "title": str(info.get("title") or ""),
+        "duration": info.get("duration") or 0,
+        "duration_label": format_seconds_label(info.get("duration")),
+        "chapters": chapters,
+    }
+
+
 def create_media_job(
     room_code: str,
     youtube_url: str,
@@ -72,10 +147,17 @@ def create_media_job(
     playlist_item_id: str = "",
     mute_audio: bool = True,
     quality: str = "720p",
+    start_time: str = "",
+    end_time: str = "",
     upload_to_drive: bool = True,
     drive_folder_id: str = "",
     local_drive_dir: str = "",
 ) -> dict[str, Any]:
+    start_sec = parse_time_to_seconds(start_time)
+    end_sec = parse_time_to_seconds(end_time)
+    if start_sec is not None and end_sec is not None and end_sec <= start_sec:
+        raise ValueError("結束時間必須大於開始時間")
+
     job_id = str(uuid.uuid4())
     now = utc_now()
     with get_conn() as conn:
@@ -83,8 +165,8 @@ def create_media_job(
             """
             INSERT INTO media_jobs (
                 id, room_code, playlist_item_id, youtube_url, requested_by,
-                mute_audio, quality, status, progress, status_message, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', 0, '排隊等待下載中...', ?)
+                mute_audio, quality, start_time, end_time, status, progress, status_message, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 0, '排隊等待下載中...', ?)
             """,
             (
                 job_id,
@@ -94,6 +176,8 @@ def create_media_job(
                 requested_by.strip() or "Guest",
                 1 if mute_audio else 0,
                 quality,
+                start_time.strip(),
+                end_time.strip(),
                 now,
             ),
         )
@@ -155,6 +239,8 @@ def _download_youtube_sync(
     youtube_url: str,
     quality: str,
     mute_audio: bool,
+    start_time: str = "",
+    end_time: str = "",
 ) -> tuple[Path, str, str]:
     """Download YouTube video as JOYSOUND-friendly H.264/AAC MP4 using yt-dlp + ffmpeg."""
     height = 1080 if quality == "1080p" else 720
@@ -224,6 +310,13 @@ def _download_youtube_sync(
     if js_runtimes:
         ydl_opts["js_runtimes"] = js_runtimes
 
+    start_sec = parse_time_to_seconds(start_time)
+    end_sec = parse_time_to_seconds(end_time)
+    if start_sec is not None or end_sec is not None:
+        s_val = start_sec if start_sec is not None else 0.0
+        e_val = end_sec if end_sec is not None else float("inf")
+        ydl_opts["download_ranges"] = download_range_func(None, [(s_val, e_val)])
+
     cookiefile = resolve_youtube_cookiefile()
     if cookiefile:
         ydl_opts["cookiefile"] = str(cookiefile)
@@ -258,7 +351,8 @@ def _download_youtube_sync(
     raw_file = raw_candidates[0]
 
     safe_title = _sanitize_filename(title)
-    suffix = "_bg_mute" if mute_audio else "_bg"
+    clip_tag = "_clip" if (start_sec is not None or end_sec is not None) else ""
+    suffix = f"{clip_tag}_bg_mute" if mute_audio else f"{clip_tag}_bg"
     final_filename = f"{safe_title}_{job_id[:6]}{suffix}.mp4"
     final_path = DOWNLOADS_DIR / final_filename
 
@@ -338,6 +432,8 @@ async def _run_media_pipeline(
             job["youtube_url"],
             job["quality"],
             bool(job["mute_audio"]),
+            str(job.get("start_time") or ""),
+            str(job.get("end_time") or ""),
         )
         size_bytes = final_path.stat().st_size if final_path.exists() else 0
         _update_job(

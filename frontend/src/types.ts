@@ -95,8 +95,25 @@ export interface MediaJob {
   gdrive_file_id: string;
   gdrive_web_link: string;
   error_message: string;
+  start_time?: string;
+  end_time?: string;
   created_at: string;
   download_url?: string;
+}
+
+export interface YoutubeChapter {
+  title: string;
+  start_time: number;
+  end_time: number;
+  start_label: string;
+  end_label: string;
+}
+
+export interface YoutubeInspectResult {
+  title: string;
+  duration: number;
+  duration_label: string;
+  chapters: YoutubeChapter[];
 }
 
 export interface GDriveStatus {

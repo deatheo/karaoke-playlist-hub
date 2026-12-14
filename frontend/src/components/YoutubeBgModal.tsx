@@ -4,14 +4,26 @@ import {
   Cloud,
   Download,
   Link2,
+  ListVideo,
   Loader2,
+  Scissors,
   Volume2,
   VolumeX,
   X,
   Youtube,
 } from "lucide-react";
-import { retryUploadDrive, startMediaDownload, updatePlaylistItem } from "../api";
-import type { GDriveStatus, MediaJob, PlaylistItem } from "../types";
+import {
+  inspectYoutubeVideo,
+  retryUploadDrive,
+  startMediaDownload,
+  updatePlaylistItem,
+} from "../api";
+import type {
+  GDriveStatus,
+  MediaJob,
+  PlaylistItem,
+  YoutubeInspectResult,
+} from "../types";
 
 interface Props {
   isOpen: boolean;
@@ -44,6 +56,10 @@ export const YoutubeBgModal: React.FC<Props> = ({
   const [selectedSongId, setSelectedSongId] = useState("");
   const [muteAudio, setMuteAudio] = useState(true);
   const [quality, setQuality] = useState<"720p" | "1080p">("720p");
+  const [startTime, setStartTime] = useState("");
+  const [endTime, setEndTime] = useState("");
+  const [inspectInfo, setInspectInfo] = useState<YoutubeInspectResult | null>(null);
+  const [inspecting, setInspecting] = useState(false);
   const [uploadToDrive, setUploadToDrive] = useState(true);
   const [submitting, setSubmitting] = useState(false);
 
@@ -53,6 +69,9 @@ export const YoutubeBgModal: React.FC<Props> = ({
     if (isOpen) {
       setSelectedSongId(initialSong?.id || "");
       setYoutubeUrl(initialSong?.youtube_url || "");
+      setStartTime("");
+      setEndTime("");
+      setInspectInfo(null);
     }
   }, [isOpen, initialSong]);
 
@@ -83,6 +102,25 @@ export const YoutubeBgModal: React.FC<Props> = ({
     }
   };
 
+  const handleInspectYoutube = async () => {
+    if (!youtubeUrl.trim()) {
+      onToast("請先輸入 YouTube 網址");
+      return;
+    }
+    setInspecting(true);
+    try {
+      const info = await inspectYoutubeVideo(youtubeUrl.trim());
+      setInspectInfo(info);
+      if (info.chapters.length === 0) {
+        onToast(`影片長度 ${info.duration_label}（此影片無內建章節，可手動輸入開始/結束時間）`);
+      }
+    } catch (err: any) {
+      onToast(err.message || "偵測影片章節失敗");
+    } finally {
+      setInspecting(false);
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!youtubeUrl.trim()) return;
@@ -94,10 +132,15 @@ export const YoutubeBgModal: React.FC<Props> = ({
         playlist_item_id: selectedSongId,
         mute_audio: muteAudio,
         quality,
+        start_time: startTime.trim(),
+        end_time: endTime.trim(),
         upload_to_drive: uploadToDrive,
       });
       onToast("已加入背景影片下載與轉檔佇列！");
       setYoutubeUrl("");
+      setStartTime("");
+      setEndTime("");
+      setInspectInfo(null);
       await onJobStarted();
     } catch (err: any) {
       onToast(err.message || "無法開始下載");
@@ -145,14 +188,84 @@ export const YoutubeBgModal: React.FC<Props> = ({
               <label className="block text-xs font-medium text-slate-300 mb-1.5">
                 YouTube 影片網址
               </label>
-              <input
-                type="url"
-                required
-                value={youtubeUrl}
-                onChange={(e) => setYoutubeUrl(e.target.value)}
-                placeholder="https://www.youtube.com/watch?v=... 或 https://youtu.be/..."
-                className="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-700 rounded-xl text-sm text-white placeholder-slate-500 focus:outline-none focus:border-rose-500"
-              />
+              <div className="flex flex-col sm:flex-row gap-2">
+                <input
+                  type="url"
+                  required
+                  value={youtubeUrl}
+                  onChange={(e) => setYoutubeUrl(e.target.value)}
+                  placeholder="https://www.youtube.com/watch?v=... 或 https://youtu.be/..."
+                  className="flex-1 px-3.5 py-2.5 bg-slate-950 border border-slate-700 rounded-xl text-sm text-white placeholder-slate-500 focus:outline-none focus:border-rose-500"
+                />
+                <button
+                  type="button"
+                  disabled={inspecting}
+                  onClick={handleInspectYoutube}
+                  className="px-3.5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-xs font-semibold text-cyan-200 flex items-center justify-center gap-1.5 shrink-0 disabled:opacity-50"
+                  title="讀取影片長度與 YouTube 內建章節，一鍵選擇要裁切的片段"
+                >
+                  {inspecting ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <ListVideo className="w-3.5 h-3.5 text-cyan-400" />
+                  )}
+                  偵測章節/長度
+                </button>
+              </div>
+            </div>
+
+            {/* Chapters selector when detected */}
+            {inspectInfo && (
+              <div className="p-3 rounded-xl bg-slate-950 border border-cyan-500/30 space-y-2">
+                <div className="text-xs text-cyan-200 font-semibold">
+                  {inspectInfo.title}（總長 {inspectInfo.duration_label}）
+                </div>
+                {inspectInfo.chapters.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {inspectInfo.chapters.map((ch, idx) => (
+                      <button
+                        key={idx}
+                        type="button"
+                        onClick={() => {
+                          setStartTime(ch.start_label);
+                          setEndTime(ch.end_label);
+                        }}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] border transition ${
+                          startTime === ch.start_label && endTime === ch.end_label
+                            ? "bg-fuchsia-600/30 border-fuchsia-400 text-white font-semibold"
+                            : "bg-slate-900 border-slate-700 text-slate-300 hover:border-cyan-400"
+                        }`}
+                      >
+                        {ch.start_label}–{ch.end_label} {ch.title}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Time Range Trimming */}
+            <div className="p-3 rounded-xl bg-slate-950/90 border border-slate-800 space-y-2">
+              <div className="flex items-center gap-1.5 text-xs font-medium text-slate-300">
+                <Scissors className="w-3.5 h-3.5 text-fuchsia-400" />
+                裁切指定片段（選填，留空則下載整支影片）
+              </div>
+              <div className="grid grid-cols-2 gap-2.5">
+                <input
+                  type="text"
+                  value={startTime}
+                  onChange={(e) => setStartTime(e.target.value)}
+                  placeholder="開始時間（例 14:30）"
+                  className="px-3 py-2 bg-slate-900 border border-slate-700 rounded-lg text-xs text-white font-mono placeholder-slate-500"
+                />
+                <input
+                  type="text"
+                  value={endTime}
+                  onChange={(e) => setEndTime(e.target.value)}
+                  placeholder="結束時間（例 17:07，可留空）"
+                  className="px-3 py-2 bg-slate-900 border border-slate-700 rounded-lg text-xs text-white font-mono placeholder-slate-500"
+                />
+              </div>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">

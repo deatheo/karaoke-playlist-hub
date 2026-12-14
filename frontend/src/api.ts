@@ -9,6 +9,7 @@ import type {
   SearchSong,
   SheetPreviewResult,
   WorkItem,
+  YoutubeInspectResult,
 } from "./types";
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
@@ -164,6 +165,8 @@ export async function startMediaDownload(
     playlist_item_id?: string;
     mute_audio: boolean;
     quality: "720p" | "1080p";
+    start_time?: string;
+    end_time?: string;
     upload_to_drive: boolean;
     drive_folder_id?: string;
     local_drive_dir?: string;
@@ -172,6 +175,13 @@ export async function startMediaDownload(
   return request(`/api/rooms/${encodeURIComponent(roomCode)}/media`, {
     method: "POST",
     body: JSON.stringify(payload),
+  });
+}
+
+export async function inspectYoutubeVideo(youtubeUrl: string): Promise<YoutubeInspectResult> {
+  return request("/api/media/inspect-youtube", {
+    method: "POST",
+    body: JSON.stringify({ youtube_url: youtubeUrl }),
   });
 }
 

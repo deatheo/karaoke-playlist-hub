@@ -163,6 +163,8 @@ _PG_STATEMENTS = [
         requested_by TEXT NOT NULL DEFAULT 'Guest',
         mute_audio INTEGER NOT NULL DEFAULT 1,
         quality TEXT NOT NULL DEFAULT '720p',
+        start_time TEXT NOT NULL DEFAULT '',
+        end_time TEXT NOT NULL DEFAULT '',
         status TEXT NOT NULL DEFAULT 'pending',
         progress INTEGER NOT NULL DEFAULT 0,
         status_message TEXT NOT NULL DEFAULT '',
@@ -188,6 +190,8 @@ _PG_STATEMENTS = [
     "ALTER TABLE playlist_items ADD COLUMN IF NOT EXISTS mv_type TEXT NOT NULL DEFAULT ''",
     "ALTER TABLE playlist_items ADD COLUMN IF NOT EXISTS compatible_models TEXT NOT NULL DEFAULT ''",
     "ALTER TABLE playlist_items ADD COLUMN IF NOT EXISTS is_ordered INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE media_jobs ADD COLUMN IF NOT EXISTS start_time TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE media_jobs ADD COLUMN IF NOT EXISTS end_time TEXT NOT NULL DEFAULT ''",
 ]
 
 
@@ -247,6 +251,8 @@ def init_db() -> None:
                 requested_by TEXT NOT NULL DEFAULT 'Guest',
                 mute_audio INTEGER NOT NULL DEFAULT 1,
                 quality TEXT NOT NULL DEFAULT '720p',
+                start_time TEXT NOT NULL DEFAULT '',
+                end_time TEXT NOT NULL DEFAULT '',
                 status TEXT NOT NULL DEFAULT 'pending',
                 progress INTEGER NOT NULL DEFAULT 0,
                 status_message TEXT NOT NULL DEFAULT '',
@@ -284,6 +290,12 @@ def init_db() -> None:
             conn.execute("ALTER TABLE playlist_items ADD COLUMN compatible_models TEXT NOT NULL DEFAULT ''")
         if "is_ordered" not in cols:
             conn.execute("ALTER TABLE playlist_items ADD COLUMN is_ordered INTEGER NOT NULL DEFAULT 0")
+
+        media_cols = {r["name"] for r in conn.execute("PRAGMA table_info(media_jobs)").fetchall()}
+        if "start_time" not in media_cols:
+            conn.execute("ALTER TABLE media_jobs ADD COLUMN start_time TEXT NOT NULL DEFAULT ''")
+        if "end_time" not in media_cols:
+            conn.execute("ALTER TABLE media_jobs ADD COLUMN end_time TEXT NOT NULL DEFAULT ''")
 
 
 def generate_room_code() -> str:

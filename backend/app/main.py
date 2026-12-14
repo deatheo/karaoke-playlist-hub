@@ -43,7 +43,7 @@ from .karaoke_search import (
     search_dam,
     search_joysound,
 )
-from .media_worker import create_media_job
+from .media_worker import create_media_job, inspect_youtube_video
 from .rankings import CHART_CATEGORIES, get_rankings
 from .sheet_import import build_import_items, fetch_google_sheet, parse_delimited_text
 from .sheet_sync import (
@@ -140,9 +140,15 @@ class CreateMediaJobReq(BaseModel):
     playlist_item_id: str = Field(default="", max_length=64)
     mute_audio: bool = True
     quality: Literal["720p", "1080p"] = "720p"
+    start_time: str = Field(default="", max_length=20)
+    end_time: str = Field(default="", max_length=20)
     upload_to_drive: bool = True
     drive_folder_id: str = Field(default="", max_length=120)
     local_drive_dir: str = Field(default="", max_length=300)
+
+
+class InspectYoutubeReq(BaseModel):
+    youtube_url: str = Field(..., min_length=8, max_length=600)
 
 
 class DriveSettingsReq(BaseModel):
@@ -875,6 +881,16 @@ def list_media_jobs(room_code: str) -> dict[str, Any]:
     return {"jobs": jobs}
 
 
+@app.post("/api/media/inspect-youtube")
+async def inspect_youtube_endpoint(req: InspectYoutubeReq) -> dict[str, Any]:
+    if "youtube.com" not in req.youtube_url and "youtu.be" not in req.youtube_url:
+        raise HTTPException(status_code=400, detail="請輸入有效的 YouTube 網址")
+    try:
+        return await asyncio.to_thread(inspect_youtube_video, req.youtube_url)
+    except RuntimeError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
 @app.post("/api/rooms/{room_code}/media")
 async def start_media_download(room_code: str, req: CreateMediaJobReq) -> dict[str, Any]:
     room = _get_room_or_404(room_code)
@@ -883,17 +899,22 @@ async def start_media_download(room_code: str, req: CreateMediaJobReq) -> dict[s
             status_code=400,
             detail="請輸入有效的 YouTube 網址（youtube.com 或 youtu.be）",
         )
-    job = create_media_job(
-        room_code=room["code"],
-        youtube_url=req.youtube_url,
-        requested_by=req.requested_by,
-        playlist_item_id=req.playlist_item_id,
-        mute_audio=req.mute_audio,
-        quality=req.quality,
-        upload_to_drive=req.upload_to_drive,
-        drive_folder_id=req.drive_folder_id or room.get("drive_folder_id", ""),
-        local_drive_dir=req.local_drive_dir or room.get("local_drive_dir", ""),
-    )
+    try:
+        job = create_media_job(
+            room_code=room["code"],
+            youtube_url=req.youtube_url,
+            requested_by=req.requested_by,
+            playlist_item_id=req.playlist_item_id,
+            mute_audio=req.mute_audio,
+            quality=req.quality,
+            start_time=req.start_time,
+            end_time=req.end_time,
+            upload_to_drive=req.upload_to_drive,
+            drive_folder_id=req.drive_folder_id or room.get("drive_folder_id", ""),
+            local_drive_dir=req.local_drive_dir or room.get("local_drive_dir", ""),
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
     return {"job": job}
 
 
