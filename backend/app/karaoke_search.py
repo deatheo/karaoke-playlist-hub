@@ -366,7 +366,7 @@ async def search_joysound(
     if not kw:
         return {"songs": [], "works": []}
 
-    cache_key = f"js_search_v2:{search_type}:{kw}:{limit}"
+    cache_key = f"js_search_v3:{search_type}:{kw}:{limit}"
     cached = _cache_get(cache_key)
     if cached is None:
         encoded = quote(kw)
@@ -376,23 +376,33 @@ async def search_joysound(
             songs: list[dict[str, Any]] = []
             works: list[dict[str, Any]] = []
 
+            def _append_unique(new_items: list[dict[str, Any]]) -> None:
+                seen = {x["id"] for x in songs}
+                for s in new_items:
+                    if s["id"] not in seen:
+                        seen.add(s["id"])
+                        songs.append(s)
+
             if search_type in ("work", "title", "album"):
-                title_resp, song_resp = await asyncio.gather(
+                title_resp, title_prefix_resp, cross_resp = await asyncio.gather(
+                    client.get(f"https://www.joysound.com/web/search/title?keyword={encoded}&match=1"),
                     client.get(f"https://www.joysound.com/web/search/title?keyword={encoded}"),
                     client.get(f"https://www.joysound.com/web/search/cross?keyword={encoded}"),
                     return_exceptions=True,
                 )
-                if isinstance(title_resp, httpx.Response) and title_resp.status_code == 200:
-                    rsc = _extract_next_f_text(title_resp.text)
-                    works = _parse_joysound_title_cards(rsc)
-                    songs.extend(_parse_joysound_song_objects(rsc))
-                if isinstance(song_resp, httpx.Response) and song_resp.status_code == 200:
-                    rsc_cross = _extract_next_f_text(song_resp.text)
-                    if not works:
-                        works = _parse_joysound_title_cards(rsc_cross)
-                    for s in _parse_joysound_song_objects(rsc_cross):
-                        if all(x["id"] != s["id"] for x in songs):
-                            songs.append(s)
+                for resp in (title_prefix_resp, title_resp):
+                    if isinstance(resp, httpx.Response) and resp.status_code == 200:
+                        rsc = _extract_next_f_text(resp.text)
+                        for w in _parse_joysound_title_cards(rsc):
+                            if all(x["id"] != w["id"] for x in works):
+                                works.append(w)
+                        _append_unique(_parse_joysound_song_objects(rsc))
+                if isinstance(cross_resp, httpx.Response) and cross_resp.status_code == 200:
+                    rsc_cross = _extract_next_f_text(cross_resp.text)
+                    for w in _parse_joysound_title_cards(rsc_cross):
+                        if all(x["id"] != w["id"] for x in works):
+                            works.append(w)
+                    _append_unique(_parse_joysound_song_objects(rsc_cross))
 
                 if works:
                     top_works = works[:3]
@@ -416,25 +426,60 @@ async def search_joysound(
                             seen_ids.add(s["id"])
                             merged.append(s)
                     songs = merged
+            elif search_type == "artist":
+                art_resp, art_prefix_resp = await asyncio.gather(
+                    client.get(f"https://www.joysound.com/web/search/artist?keyword={encoded}&match=1"),
+                    client.get(f"https://www.joysound.com/web/search/artist?keyword={encoded}"),
+                    return_exceptions=True,
+                )
+                artist_ids: list[str] = []
+                for resp in (art_prefix_resp, art_resp):
+                    if isinstance(resp, httpx.Response) and resp.status_code == 200:
+                        rsc = _extract_next_f_text(resp.text)
+                        for aid in re.findall(r"/web/search/artist/(\d+)", rsc):
+                            if aid not in artist_ids:
+                                artist_ids.append(aid)
+                if artist_ids:
+                    art_pages = await asyncio.gather(
+                        *[
+                            client.get(f"https://www.joysound.com/web/search/artist/{aid}")
+                            for aid in artist_ids[:2]
+                        ],
+                        return_exceptions=True,
+                    )
+                    for ap in art_pages:
+                        if isinstance(ap, httpx.Response) and ap.status_code == 200:
+                            _append_unique(_parse_joysound_song_objects(_extract_next_f_text(ap.text)))
             else:
-                category = "artist" if search_type == "artist" else "song"
+                # 'all' or 'song': combine starts-with + contains (&match=1) + works + artists
                 tasks = [
-                    client.get(f"https://www.joysound.com/web/search/{category}?keyword={encoded}")
+                    client.get(f"https://www.joysound.com/web/search/song?keyword={encoded}&match=1"),
+                    client.get(f"https://www.joysound.com/web/search/song?keyword={encoded}"),
                 ]
                 if search_type == "all":
                     tasks.append(
-                        client.get(f"https://www.joysound.com/web/search/title?keyword={encoded}")
+                        client.get(f"https://www.joysound.com/web/search/title?keyword={encoded}&match=1")
+                    )
+                    tasks.append(
+                        client.get(f"https://www.joysound.com/web/search/artist?keyword={encoded}&match=1")
                     )
                 resps = await asyncio.gather(*tasks, return_exceptions=True)
-                if isinstance(resps[0], httpx.Response) and resps[0].status_code == 200:
-                    rsc = _extract_next_f_text(resps[0].text)
-                    songs.extend(_parse_joysound_song_objects(rsc))
+                # Put prefix hits first if exact start, then all partial/contains hits
                 if len(resps) > 1 and isinstance(resps[1], httpx.Response) and resps[1].status_code == 200:
-                    rsc_t = _extract_next_f_text(resps[1].text)
+                    _append_unique(_parse_joysound_song_objects(_extract_next_f_text(resps[1].text)))
+                if isinstance(resps[0], httpx.Response) and resps[0].status_code == 200:
+                    _append_unique(_parse_joysound_song_objects(_extract_next_f_text(resps[0].text)))
+                if len(resps) > 2 and isinstance(resps[2], httpx.Response) and resps[2].status_code == 200:
+                    rsc_t = _extract_next_f_text(resps[2].text)
                     works = _parse_joysound_title_cards(rsc_t)
-                    for s in _parse_joysound_song_objects(rsc_t):
-                        if all(x["id"] != s["id"] for x in songs):
-                            songs.append(s)
+                    _append_unique(_parse_joysound_song_objects(rsc_t))
+                if len(resps) > 3 and isinstance(resps[3], httpx.Response) and resps[3].status_code == 200 and len(songs) < 5:
+                    rsc_a = _extract_next_f_text(resps[3].text)
+                    aids = list(dict.fromkeys(re.findall(r"/web/search/artist/(\d+)", rsc_a)))[:1]
+                    if aids:
+                        ap = await client.get(f"https://www.joysound.com/web/search/artist/{aids[0]}")
+                        if ap.status_code == 200:
+                            _append_unique(_parse_joysound_song_objects(_extract_next_f_text(ap.text)))
 
             songs = songs[:limit]
 
