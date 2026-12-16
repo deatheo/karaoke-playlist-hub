@@ -158,6 +158,52 @@ def test_room_and_playlist_flow() -> None:
         assert h["status"] == "ok"
         assert h["database"] == "sqlite"
 
+        # 12. Verify playlist reorder and round-robin interleave
+        r2 = client.post(
+            "/api/rooms",
+            json={"name": "排序測試房", "nickname": "A", "passcode": ""},
+        )
+        assert r2.status_code == 200
+        room2 = r2.json()["room"]["code"]
+        seed_songs = [
+            ("A(1)", "A"),
+            ("A(2)", "A"),
+            ("B(1)", "B"),
+            ("C(1)", "C"),
+            ("A(3)", "A"),
+            ("B(2)", "B"),
+            ("C(2)", "C"),
+        ]
+        created_ids = []
+        for title, person in seed_songs:
+            ar = client.post(
+                f"/api/rooms/{room2}/playlist",
+                json={"system": "JOYSOUND", "song_name": title, "added_by": person},
+            )
+            assert ar.status_code == 200
+            created_ids.append(ar.json()["item"]["id"])
+
+        # Manual reorder: move A(2) before A(1)
+        swapped_ids = [created_ids[1], created_ids[0]] + created_ids[2:]
+        reord = client.post(
+            f"/api/rooms/{room2}/playlist/reorder",
+            json={"ordered_ids": swapped_ids},
+        )
+        assert reord.status_code == 200
+        assert [it["song_name"] for it in reord.json()["items"][:2]] == ["A(2)", "A(1)"]
+
+        # Restore original order, then verify round-robin interleave
+        restore = client.post(
+            f"/api/rooms/{room2}/playlist/reorder",
+            json={"ordered_ids": created_ids},
+        )
+        assert restore.status_code == 200
+
+        inter = client.post(f"/api/rooms/{room2}/playlist/interleave")
+        assert inter.status_code == 200
+        interleaved_names = [it["song_name"] for it in inter.json()["items"]]
+        assert interleaved_names == ["A(1)", "B(1)", "C(1)", "A(2)", "B(2)", "C(2)", "A(3)"], interleaved_names
+
 
 async def test_live_karaoke_search() -> None:
     js_res = await search_joysound("鬼滅", search_type="work", limit=10)

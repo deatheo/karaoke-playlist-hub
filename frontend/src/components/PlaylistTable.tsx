@@ -1,22 +1,35 @@
 import React, { useMemo, useState } from "react";
 import {
+  ArrowDown,
+  ArrowUp,
   CheckCircle2,
   Cloud,
+  Columns3,
   Copy,
   Download,
   Edit3,
   ExternalLink,
   FileDown,
   FileSpreadsheet,
+  GripVertical,
+  LayoutList,
   Link2,
   Loader2,
   Radio,
+  Shuffle,
   Smartphone,
   Trash2,
+  Users,
   Video,
   Youtube,
 } from "lucide-react";
-import { deletePlaylistItem, retryUploadDrive, updatePlaylistItem } from "../api";
+import {
+  deletePlaylistItem,
+  interleavePlaylist,
+  reorderPlaylist,
+  retryUploadDrive,
+  updatePlaylistItem,
+} from "../api";
 import type { PlaylistItem } from "../types";
 
 interface Props {
@@ -45,6 +58,7 @@ export const PlaylistTable: React.FC<Props> = ({
   onToast,
 }) => {
   const [filterSystem, setFilterSystem] = useState<"ALL" | "JOYSOUND" | "DAM" | "HONNIN" | "NOT_ORDERED" | "ORDERED" | "MINE">("ALL");
+  const [viewMode, setViewMode] = useState<"table" | "by_person">("table");
   const [searchFilter, setSearchFilter] = useState("");
   const [editingWorkId, setEditingWorkId] = useState<string | null>(null);
   const [workDraft, setWorkDraft] = useState("");
@@ -53,6 +67,8 @@ export const PlaylistTable: React.FC<Props> = ({
   const [editingRefId, setEditingRefId] = useState<string | null>(null);
   const [refDraft, setRefDraft] = useState("");
   const [uploadingId, setUploadingId] = useState<string | null>(null);
+  const [reordering, setReordering] = useState(false);
+  const [draggedId, setDraggedId] = useState<string | null>(null);
 
   const filtered = useMemo(() => {
     return items.filter((item) => {
@@ -70,6 +86,96 @@ export const PlaylistTable: React.FC<Props> = ({
       return true;
     });
   }, [items, filterSystem, searchFilter, nickname]);
+
+  const groupedByPerson = useMemo(() => {
+    const order: string[] = [];
+    const map: Record<string, PlaylistItem[]> = {};
+    for (const it of filtered) {
+      const person = (it.added_by || "Guest").trim() || "Guest";
+      if (!map[person]) {
+        map[person] = [];
+        order.push(person);
+      }
+      map[person].push(it);
+    }
+    return order.map((person) => ({ person, songs: map[person] }));
+  }, [filtered]);
+
+  const globalIndexMap = useMemo(() => {
+    const m: Record<string, number> = {};
+    items.forEach((it, i) => {
+      m[it.id] = i + 1;
+    });
+    return m;
+  }, [items]);
+
+  const commitOrder = async (orderedIds: string[], toastMsg?: string) => {
+    setReordering(true);
+    try {
+      await reorderPlaylist(roomCode, orderedIds);
+      await onRefresh();
+      if (toastMsg) onToast(toastMsg);
+    } catch (err: any) {
+      onToast(err.message || "調整順序失敗");
+    } finally {
+      setReordering(false);
+    }
+  };
+
+  const moveItemByDelta = async (itemId: string, delta: -1 | 1) => {
+    const listToUse = filtered.length === items.length ? items : filtered;
+    const pos = listToUse.findIndex((it) => it.id === itemId);
+    if (pos === -1) return;
+    const targetPos = pos + delta;
+    if (targetPos < 0 || targetPos >= listToUse.length) return;
+
+    const fullIds = items.map((it) => it.id);
+    const fullA = fullIds.indexOf(listToUse[pos].id);
+    const fullB = fullIds.indexOf(listToUse[targetPos].id);
+    if (fullA === -1 || fullB === -1) return;
+    [fullIds[fullA], fullIds[fullB]] = [fullIds[fullB], fullIds[fullA]];
+    await commitOrder(fullIds);
+  };
+
+  const moveWithinPerson = async (personSongs: PlaylistItem[], idxInPerson: number, delta: -1 | 1) => {
+    const targetIdx = idxInPerson + delta;
+    if (targetIdx < 0 || targetIdx >= personSongs.length) return;
+    const fullIds = items.map((it) => it.id);
+    const fullA = fullIds.indexOf(personSongs[idxInPerson].id);
+    const fullB = fullIds.indexOf(personSongs[targetIdx].id);
+    if (fullA === -1 || fullB === -1) return;
+    [fullIds[fullA], fullIds[fullB]] = [fullIds[fullB], fullIds[fullA]];
+    await commitOrder(fullIds);
+  };
+
+  const handleDropOnRow = async (targetId: string) => {
+    if (!draggedId || draggedId === targetId) {
+      setDraggedId(null);
+      return;
+    }
+    const ids = items.map((it) => it.id);
+    const fromIdx = ids.indexOf(draggedId);
+    const toIdx = ids.indexOf(targetId);
+    setDraggedId(null);
+    if (fromIdx === -1 || toIdx === -1) return;
+    const [moved] = ids.splice(fromIdx, 1);
+    ids.splice(toIdx, 0, moved);
+    await commitOrder(ids, "已更新曲目順序");
+  };
+
+  const handleInterleave = async () => {
+    if (items.length < 2) return;
+    setReordering(true);
+    try {
+      await interleavePlaylist(roomCode);
+      await onRefresh();
+      onToast("已依點歌人輪流穿插排序（A1 → B1 → C1 ...）！");
+    } catch (err: any) {
+      onToast(err.message || "穿插排序失敗");
+    } finally {
+      setReordering(false);
+    }
+  };
 
   const copyText = (text: string) => {
     if (!text) return;
@@ -206,6 +312,48 @@ export const PlaylistTable: React.FC<Props> = ({
 
         <div className="flex flex-wrap items-center gap-2">
           <div className="flex rounded-xl bg-slate-950 p-1 border border-slate-800 text-xs">
+            <button
+              type="button"
+              onClick={() => setViewMode("table")}
+              className={`px-2.5 py-1 rounded-lg flex items-center gap-1 transition ${
+                viewMode === "table"
+                  ? "bg-fuchsia-600/30 text-white font-semibold border border-fuchsia-500/40"
+                  : "text-slate-400 hover:text-slate-200"
+              }`}
+            >
+              <LayoutList className="w-3.5 h-3.5" />
+              表格總覽
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode("by_person")}
+              className={`px-2.5 py-1 rounded-lg flex items-center gap-1 transition ${
+                viewMode === "by_person"
+                  ? "bg-cyan-600/30 text-white font-semibold border border-cyan-500/40"
+                  : "text-slate-400 hover:text-slate-200"
+              }`}
+            >
+              <Columns3 className="w-3.5 h-3.5" />
+              依人並排 ({groupedByPerson.length}人)
+            </button>
+          </div>
+
+          <button
+            type="button"
+            disabled={reordering || items.length < 2}
+            onClick={handleInterleave}
+            className="px-3 py-1.5 rounded-xl bg-amber-500/20 border border-amber-400/50 hover:bg-amber-500/30 text-xs text-amber-200 font-semibold flex items-center gap-1.5 transition disabled:opacity-40"
+            title="將待唱歌曲依點歌人順序自動輪流穿插（例 A1, B1, C1, A2, B2, C2...）"
+          >
+            {reordering ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <Shuffle className="w-3.5 h-3.5 text-amber-300" />
+            )}
+            輪流穿插排序 (A1→B1→C1)
+          </button>
+
+          <div className="flex rounded-xl bg-slate-950 p-1 border border-slate-800 text-xs">
             {(
               [
                 ["ALL", "全部"],
@@ -272,12 +420,166 @@ export const PlaylistTable: React.FC<Props> = ({
         </div>
       </div>
 
-      {/* Table */}
+      {/* View Mode: Side-by-Side Per Person OR Table */}
+      {viewMode === "by_person" ? (
+        <div className="p-4 sm:p-5">
+          {groupedByPerson.length === 0 ? (
+            <div className="py-12 text-center text-slate-500 text-sm border border-dashed border-slate-800 rounded-xl">
+              目前歌單還沒有符合條件的歌曲
+            </div>
+          ) : (
+            <div className="flex gap-4 overflow-x-auto pb-2">
+              {groupedByPerson.map(({ person, songs }) => {
+                const queuedCnt = songs.filter((s) => s.status !== "sung").length;
+                const orderedCnt = songs.filter((s) => Boolean(s.is_ordered)).length;
+                const sungCnt = songs.filter((s) => s.status === "sung").length;
+                return (
+                  <div
+                    key={person}
+                    className="min-w-[295px] max-w-[350px] flex-1 shrink-0 rounded-2xl bg-slate-950/90 border border-slate-800 flex flex-col overflow-hidden"
+                  >
+                    <div className="p-3.5 border-b border-slate-800 bg-slate-900/70 flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <div className="w-7 h-7 rounded-lg bg-cyan-500/20 border border-cyan-500/30 flex items-center justify-center text-cyan-300 shrink-0">
+                          <Users className="w-3.5 h-3.5" />
+                        </div>
+                        <span className="font-bold text-white text-sm truncate">{person}</span>
+                      </div>
+                      <div className="text-[11px] text-slate-400 shrink-0">
+                        {songs.length}首 · 待{queuedCnt} · 點{orderedCnt} · 唱{sungCnt}
+                      </div>
+                    </div>
+
+                    <div className="p-2.5 space-y-2 max-h-[540px] overflow-y-auto">
+                      {songs.map((item, idxInPerson) => (
+                        <div
+                          key={item.id}
+                          className={`p-3 rounded-xl border bg-slate-900/75 space-y-2 transition ${
+                            item.status === "sung"
+                              ? "border-slate-800/70 opacity-60"
+                              : item.is_ordered
+                              ? "border-amber-500/35"
+                              : "border-slate-800 hover:border-slate-700"
+                          }`}
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5 text-[11px] text-slate-400">
+                                <span className="font-mono font-bold text-fuchsia-300">
+                                  #{idxInPerson + 1}
+                                </span>
+                                <span className="text-slate-600">
+                                  (總序 {globalIndexMap[item.id] ?? "-"})
+                                </span>
+                                <span
+                                  className={`px-1.5 py-0.2 rounded text-[10px] font-bold ${
+                                    item.system === "JOYSOUND"
+                                      ? "bg-rose-500/20 text-rose-300"
+                                      : "bg-sky-500/20 text-sky-300"
+                                  }`}
+                                >
+                                  {item.system}
+                                </span>
+                                {item.mv_type && (
+                                  <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-emerald-500/20 text-emerald-300">
+                                    {item.mv_type}
+                                  </span>
+                                )}
+                              </div>
+                              <div className="font-semibold text-white text-sm mt-0.5 truncate">
+                                {item.song_name}
+                              </div>
+                              {item.artist_name && (
+                                <div className="text-[11px] text-slate-400 truncate">
+                                  {item.artist_name}
+                                </div>
+                              )}
+                            </div>
+
+                            <div className="flex flex-col gap-0.5 shrink-0">
+                              <button
+                                type="button"
+                                disabled={reordering || idxInPerson === 0}
+                                onClick={() => moveWithinPerson(songs, idxInPerson, -1)}
+                                className="p-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 disabled:opacity-30"
+                                title="上移"
+                              >
+                                <ArrowUp className="w-3 h-3" />
+                              </button>
+                              <button
+                                type="button"
+                                disabled={reordering || idxInPerson === songs.length - 1}
+                                onClick={() => moveWithinPerson(songs, idxInPerson, 1)}
+                                className="p-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 disabled:opacity-30"
+                                title="下移"
+                              >
+                                <ArrowDown className="w-3 h-3" />
+                              </button>
+                            </div>
+                          </div>
+
+                          <div className="flex flex-wrap items-center justify-between gap-1.5 pt-1 border-t border-slate-800/80">
+                            {item.song_number ? (
+                              <button
+                                type="button"
+                                onClick={() => copyText(item.song_number)}
+                                className="inline-flex items-center gap-1 font-mono text-xs text-cyan-300 hover:text-cyan-200"
+                              >
+                                {item.song_number}
+                                <Copy className="w-3 h-3" />
+                              </button>
+                            ) : (
+                              <span className="text-[11px] text-slate-600">無編號</span>
+                            )}
+
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => quickToggleOrdered(item)}
+                                className={`px-2 py-0.5 rounded text-[11px] font-semibold border ${
+                                  item.is_ordered
+                                    ? "bg-amber-500/25 border-amber-400/50 text-amber-200"
+                                    : "bg-slate-800 border-slate-700 text-slate-300 hover:border-amber-400"
+                                }`}
+                              >
+                                {item.is_ordered ? "已點播" : "點播"}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => quickConfirmSung(item)}
+                                className={`px-2 py-0.5 rounded text-[11px] font-semibold border ${
+                                  item.status === "sung"
+                                    ? "bg-emerald-600/25 border-emerald-400/50 text-emerald-300"
+                                    : "bg-slate-800 border-slate-700 text-slate-300 hover:border-emerald-400"
+                                }`}
+                              >
+                                {item.status === "sung" ? "已唱" : "確認已唱"}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => onOpenKtvRemote(item)}
+                                className="p-1 rounded bg-fuchsia-600/20 border border-fuchsia-500/30 text-fuchsia-200"
+                                title="現場點歌"
+                              >
+                                <Smartphone className="w-3 h-3" />
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      ) : (
       <div className="overflow-x-auto">
         <table className="w-full text-left border-collapse">
           <thead>
             <tr className="border-b border-slate-800 bg-slate-950/60 text-[11px] uppercase tracking-wider text-slate-400">
-              <th className="py-3 px-4 w-10">#</th>
+              <th className="py-3 px-4 w-24">順序</th>
               <th className="py-3 px-4">曲名 / 點歌人</th>
               <th className="py-3 px-4">JOYSOUND / DAM 編號</th>
               <th className="py-3 px-4">作品名 / 主題</th>
@@ -297,11 +599,40 @@ export const PlaylistTable: React.FC<Props> = ({
               filtered.map((item, idx) => (
                 <tr
                   key={item.id}
+                  draggable
+                  onDragStart={() => setDraggedId(item.id)}
+                  onDragOver={(e) => e.preventDefault()}
+                  onDrop={() => handleDropOnRow(item.id)}
                   className={`hover:bg-slate-800/35 transition ${
                     item.status === "sung" ? "opacity-60" : ""
-                  }`}
+                  } ${draggedId === item.id ? "bg-fuchsia-950/30" : ""}`}
                 >
-                  <td className="py-3.5 px-4 text-xs text-slate-500 font-mono">{idx + 1}</td>
+                  <td className="py-3.5 px-4 text-xs text-slate-400 font-mono whitespace-nowrap">
+                    <div className="flex items-center gap-1.5">
+                      <GripVertical className="w-3.5 h-3.5 text-slate-600 cursor-grab shrink-0" />
+                      <span className="w-5 text-center">{idx + 1}</span>
+                      <div className="flex flex-col gap-0.5">
+                        <button
+                          type="button"
+                          disabled={reordering || idx === 0}
+                          onClick={() => moveItemByDelta(item.id, -1)}
+                          className="p-0.5 rounded hover:bg-slate-700 text-slate-400 hover:text-white disabled:opacity-25"
+                          title="上移一格"
+                        >
+                          <ArrowUp className="w-3 h-3" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={reordering || idx === filtered.length - 1}
+                          onClick={() => moveItemByDelta(item.id, 1)}
+                          className="p-0.5 rounded hover:bg-slate-700 text-slate-400 hover:text-white disabled:opacity-25"
+                          title="下移一格"
+                        >
+                          <ArrowDown className="w-3 h-3" />
+                        </button>
+                      </div>
+                    </div>
+                  </td>
 
                   {/* 曲名 */}
                   <td className="py-3.5 px-4">
@@ -664,6 +995,7 @@ export const PlaylistTable: React.FC<Props> = ({
           </tbody>
         </table>
       </div>
+      )}
     </section>
   );
 };

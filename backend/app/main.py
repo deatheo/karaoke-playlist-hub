@@ -124,6 +124,10 @@ class UpdatePlaylistItemReq(BaseModel):
     notes: str | None = None
 
 
+class ReorderPlaylistReq(BaseModel):
+    ordered_ids: list[str] = Field(..., min_length=1)
+
+
 class ParseUrlReq(BaseModel):
     url: str = Field(..., min_length=5, max_length=600)
 
@@ -560,6 +564,72 @@ def delete_playlist_item(room_code: str, item_id: str) -> dict[str, str]:
             raise HTTPException(status_code=404, detail="找不到該筆歌單項目")
     _schedule_sheet_sync(room["code"])
     return {"status": "deleted"}
+
+
+@app.post("/api/rooms/{room_code}/playlist/reorder")
+def reorder_playlist(room_code: str, req: ReorderPlaylistReq) -> dict[str, Any]:
+    room = _get_room_or_404(room_code)
+    current = _list_room_playlist(room["code"])
+    current_ids = [it["id"] for it in current]
+    current_set = set(current_ids)
+
+    final_order: list[str] = []
+    seen: set[str] = set()
+    for item_id in req.ordered_ids:
+        if item_id in current_set and item_id not in seen:
+            final_order.append(item_id)
+            seen.add(item_id)
+    for item_id in current_ids:
+        if item_id not in seen:
+            final_order.append(item_id)
+            seen.add(item_id)
+
+    with get_conn() as conn:
+        for idx, item_id in enumerate(final_order, start=1):
+            conn.execute(
+                "UPDATE playlist_items SET sort_order = ? WHERE id = ? AND room_code = ?",
+                (idx, item_id, room["code"]),
+            )
+    _schedule_sheet_sync(room["code"])
+    return {"items": _list_room_playlist(room["code"])}
+
+
+@app.post("/api/rooms/{room_code}/playlist/interleave")
+def interleave_playlist_by_person(room_code: str) -> dict[str, Any]:
+    """Reorder queued songs in round-robin order by person: A1, B1, C1, A2, B2, C2..."""
+    room = _get_room_or_404(room_code)
+    items = _list_room_playlist(room["code"])
+    if not items:
+        return {"items": []}
+
+    singing = [it for it in items if it.get("status") == "singing"]
+    queued = [it for it in items if it.get("status") == "queued"]
+    sung = [it for it in items if it.get("status") == "sung"]
+
+    person_order: list[str] = []
+    buckets: dict[str, list[dict[str, Any]]] = {}
+    for it in queued:
+        person = str(it.get("added_by") or "Guest").strip() or "Guest"
+        if person not in buckets:
+            buckets[person] = []
+            person_order.append(person)
+        buckets[person].append(it)
+
+    interleaved_queued: list[dict[str, Any]] = []
+    while any(buckets[p] for p in person_order):
+        for p in person_order:
+            if buckets[p]:
+                interleaved_queued.append(buckets[p].pop(0))
+
+    final_items = singing + interleaved_queued + sung
+    with get_conn() as conn:
+        for idx, it in enumerate(final_items, start=1):
+            conn.execute(
+                "UPDATE playlist_items SET sort_order = ? WHERE id = ? AND room_code = ?",
+                (idx, it["id"], room["code"]),
+            )
+    _schedule_sheet_sync(room["code"])
+    return {"items": _list_room_playlist(room["code"])}
 
 
 @app.get("/api/rooms/{room_code}/playlist/export.csv")

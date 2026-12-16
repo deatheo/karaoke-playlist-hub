@@ -153,6 +153,24 @@ export async function deletePlaylistItem(roomCode: string, itemId: string): Prom
   );
 }
 
+export async function reorderPlaylist(
+  roomCode: string,
+  orderedIds: string[]
+): Promise<{ items: PlaylistItem[] }> {
+  return request(`/api/rooms/${encodeURIComponent(roomCode)}/playlist/reorder`, {
+    method: "POST",
+    body: JSON.stringify({ ordered_ids: orderedIds }),
+  });
+}
+
+export async function interleavePlaylist(
+  roomCode: string
+): Promise<{ items: PlaylistItem[] }> {
+  return request(`/api/rooms/${encodeURIComponent(roomCode)}/playlist/interleave`, {
+    method: "POST",
+  });
+}
+
 export async function listMediaJobs(roomCode: string): Promise<{ jobs: MediaJob[] }> {
   return request(`/api/rooms/${encodeURIComponent(roomCode)}/media`);
 }
